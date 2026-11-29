@@ -63,18 +63,24 @@ inline void dir(float deg, float* x, float* y) {
     *y = -std::cos(deg * kDegToRad);
 }
 
-// One color painted into a target: stores pixels in the buffer's own byte order.
+// One color painted into a target: stores pixels in the buffer's own byte order and
+// blends the way LVGL's lv_color_16_16_mix does (5-bit alpha, all channels at once).
 struct Ink {
     uint16_t fg;      // RGB565
     uint16_t stored;  // fg in buffer order
+    uint32_t fg_wide;  // fg spread as 0x0GG0RRBB-style fields for the parallel mix
     bool swapped;
-    Ink(const Target& t, uint32_t rgb) : fg(to565(rgb)), stored(t.swapped ? bswap(fg) : fg), swapped(t.swapped) {}
+    Ink(const Target& t, uint32_t rgb)
+        : fg(to565(rgb)), stored(t.swapped ? bswap(fg) : fg), fg_wide(spread(fg)), swapped(t.swapped) {}
+    static uint32_t spread(uint16_t c) { return (c | (static_cast<uint32_t>(c) << 16)) & 0x07E0F81Fu; }
     void put(Pixel* p, int alpha) const {
         if (alpha >= 255) {
             *p = stored;
         } else if (alpha > 0) {
-            const uint16_t bg = swapped ? bswap(*p) : *p;
-            const uint16_t v = mix565(fg, bg, alpha);
+            const uint32_t bg = spread(swapped ? bswap(*p) : *p);
+            const uint32_t mix = static_cast<uint32_t>(alpha + 4) >> 3;
+            const uint32_t res = ((((fg_wide - bg) * mix) >> 5) + bg) & 0x07E0F81Fu;
+            const uint16_t v = static_cast<uint16_t>((res >> 16) | res);
             *p = swapped ? bswap(v) : v;
         }
     }
