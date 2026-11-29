@@ -6,6 +6,7 @@
 #include <ctime>
 #include <string>
 
+#include "cst816s.h"
 #include "display.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
@@ -14,6 +15,7 @@
 #include "face_state.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lis2dw12.h"
 #include "net.h"
 #include "nvs_flash.h"
 #include "scenario.h"
@@ -24,6 +26,17 @@ using namespace knomi;
 
 namespace {
 constexpr const char* kTag = "app";
+
+// Sensor bring-up for integration to switch on: only probes the accelerometer and the touch
+// controller and logs what they report. Both fail soft, so nothing here can stop the boot.
+constexpr bool kProbeSensors = false;
+
+void probe_sensors() {
+    const bool accel = hw::lis2dw12_start();
+    const bool touch = hw::cst816s_init();
+    ESP_LOGI(kTag, "sensors: accelerometer %s, touch %s", accel ? "ok" : "absent",
+             touch ? "ok" : "absent");
+}
 }
 
 extern "C" void app_main() {
@@ -67,6 +80,8 @@ extern "C" void app_main() {
         ESP_LOGE(kTag, "no display; staying up for the update page");
         for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
     }
+
+    if (kProbeSensors) probe_sensors();
 
     auto face = make_comet_face();
     face->build(lv_screen_active());
