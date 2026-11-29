@@ -78,6 +78,14 @@ bool needs_restart(const Settings& a, const Settings& b) {
            a.done_hold_min != b.done_hold_min;
 }
 
+// The second line of the "No printer" screen when none is configured: the network to join
+// while the setup access point is up, else the address of the settings page.
+std::string setup_hint() {
+    if (hw::net_ap_mode()) return "Join WiFi " + hw::net_ap_name();
+    const std::string ip = hw::net_sta_ip();
+    return ip.empty() ? "Connecting to WiFi" : "Open " + ip + "/settings";
+}
+
 const char* saver_title(const std::string& name) {
     if (name == "fireflies") return "Fireflies";
     if (name == "starfield") return "Starfield";
@@ -215,7 +223,6 @@ void ui_main(void* arg) {
         esp_task_wdt_delete(nullptr);
         vTaskDelete(nullptr);
     }
-    hw::display_set_brightness(applied.brightness);
 
     const bool accel = hw::lis2dw12_start();
     ESP_LOGI(kTag, "accelerometer %s", accel ? "running" : "absent");
@@ -254,8 +261,9 @@ void ui_main(void* arg) {
 
     std::optional<Palette> helix_palette = load_palette();
     PrinterSnapshot latest;
-    latest.host = applied.mr_host.empty() ? "Set a printer at /settings" : applied.mr_host;
+    latest.host = applied.mr_host.empty() ? setup_hint() : applied.mr_host;
 
+    bool faded_in = false;
     const int64_t start = esp_timer_get_time();
     int64_t last = start, last_log = start, last_settings = start, last_report = start;
     for (;;) {
@@ -279,6 +287,7 @@ void ui_main(void* arg) {
             applied.brightness = cur.brightness;
             applied.tz = cur.tz;
             applied.colors = cur.colors;
+            if (applied.mr_host.empty()) latest.host = setup_hint();
         }
 
         FaceModel m;
@@ -340,6 +349,10 @@ void ui_main(void* arg) {
 
         const int64_t ticked = esp_timer_get_time();
         lv_timer_handler();
+        if (!faded_in) {
+            faded_in = true;
+            hw::display_fade(0, applied.brightness, 400);  // the face's first frame is drawn
+        }
         if (now_us - last_log > 10000000) {
             last_log = now_us;
             ESP_LOGI(kTag, "state %s, %s, %.0f fps", to_string(m.state), hw::net_status().c_str(),

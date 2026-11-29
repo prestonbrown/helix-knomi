@@ -7,12 +7,17 @@
 
 namespace knomi::hw {
 
-// Brings up the GC9A01 and the backlight, shows color bars, and registers an LVGL display.
+// Brings up the GC9A01 and the backlight, fades the boot logo in and out, and registers an
+// LVGL display. The backlight is left off: the caller fades it in once a frame is drawn.
 // Returns nullptr (and logs why) when any step fails.
 lv_display_t* display_init();
 
 // Backlight level in percent (0..100).
 void display_set_brightness(int percent);
+
+// Ramps the backlight between two levels over `ms`, blocking the caller meanwhile. The
+// boot logo fades in and out this way, and the first frame of the face fades in.
+void display_fade(int from_percent, int to_percent, int ms);
 
 // Copies the last whole frame sent to the panel, waiting at most 250 ms for the current one
 // to finish. False when frame copies are unavailable. Not reentrant: one caller at a time.

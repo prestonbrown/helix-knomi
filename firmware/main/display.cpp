@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "display.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <initializer_list>
@@ -123,22 +124,36 @@ esp_err_t backlight_init() {
     c.speed_mode = LEDC_LOW_SPEED_MODE;
     c.channel = LEDC_CHANNEL_0;
     c.timer_sel = LEDC_TIMER_0;
-    c.duty = 1023;
+    c.duty = 0;  // dark until the boot logo fades in
     return ledc_channel_config(&c);
 }
 
-void color_bars() {
-    static const uint16_t kColors[] = {0xFFFF, 0xFFE0, 0x07FF, 0x07E0, 0xF81F, 0xF800, 0x001F, 0x0000};
-    const int band = kSize / 8;
-    uint16_t* line = static_cast<uint16_t*>(heap_caps_malloc(kSize * band * 2, MALLOC_CAP_DMA));
-    if (!line) return;
-    for (int b = 0; b < 8; b++) {
-        const uint16_t c = static_cast<uint16_t>((kColors[b] >> 8) | (kColors[b] << 8));
-        for (int i = 0; i < kSize * band; i++) line[i] = c;
-        esp_lcd_panel_draw_bitmap(g_panel, 0, b * band, kSize, (b + 1) * band, line);
+// The HelixScreen logo centered on black, drawn straight to the panel before LVGL starts.
+// Embedded from assets/boot/boot_logo_150.rgb565 (scripts/make-boot-logo.py), already in
+// the panel's byte order.
+extern const uint8_t kLogoStart[] asm("_binary_boot_logo_150_rgb565_start");
+extern const uint8_t kLogoEnd[] asm("_binary_boot_logo_150_rgb565_end");
+constexpr int kLogoSize = 150;
+
+void boot_logo() {
+    constexpr int kRows = 10;
+    uint8_t* buf = static_cast<uint8_t*>(heap_caps_calloc(kSize * kRows, 2, MALLOC_CAP_DMA));
+    if (!buf) return;
+    for (int y = 0; y < kSize; y += kRows) {
+        esp_lcd_panel_draw_bitmap(g_panel, 0, y, kSize, y + kRows, buf);
+        vTaskDelay(1);  // the transfer reads `buf`; let it finish before the next queues
+    }
+    if (kLogoEnd - kLogoStart == kLogoSize * kLogoSize * 2) {
+        const int x0 = (kSize - kLogoSize) / 2;
+        for (int y = 0; y < kLogoSize; y += kRows) {
+            const int rows = std::min(kRows, kLogoSize - y);
+            std::memcpy(buf, kLogoStart + y * kLogoSize * 2, rows * kLogoSize * 2);
+            esp_lcd_panel_draw_bitmap(g_panel, x0, x0 + y, x0 + kLogoSize, x0 + y + rows, buf);
+            vTaskDelay(1);
+        }
     }
     vTaskDelay(pdMS_TO_TICKS(50));
-    heap_caps_free(line);
+    heap_caps_free(buf);
 }
 
 }  // namespace
@@ -170,6 +185,22 @@ bool display_capture_row(int y, uint8_t* rgb) {
 int display_size() { return kSize; }
 
 FrameTotals display_totals() { return g_totals; }
+
+void display_fade(int from_percent, int to_percent, int ms) {
+    constexpr int kStepMs = 10;
+    const int steps = std::max(1, ms / kStepMs);
+    for (int i = 1; i <= steps; i++) {
+        // Eased, and squared because the eye sees backlight duty as far from linear.
+        const float t = static_cast<float>(i) / steps;
+        const float e = t * t * (3.0f - 2.0f * t);
+        const float pct = from_percent + (to_percent - from_percent) * e;
+        const float duty = (pct / 100.0f) * (pct / 100.0f) * 1023.0f;
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, static_cast<uint32_t>(duty));
+        ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+        vTaskDelay(pdMS_TO_TICKS(kStepMs));
+    }
+    display_set_brightness(to_percent);
+}
 
 void display_set_brightness(int percent) {
     if (percent < 0) percent = 0;
@@ -218,13 +249,13 @@ lv_display_t* display_init() {
     DISPLAY_TRY(esp_lcd_panel_mirror(g_panel, true, false));
     DISPLAY_TRY(esp_lcd_panel_disp_on_off(g_panel, true));
 
-    // Bars top to bottom: white, yellow, cyan, green, magenta, red, blue, black. A swapped
-    // order or wrong colors on the device means the RGB order or inversion above is wrong.
-    // Their transfer-done callbacks mark an LVGL flush ready that never started, which is
-    // harmless before any buffers exist.
-    color_bars();
-    ESP_LOGI(kTag, "panel up, color bars shown");
-    vTaskDelay(pdMS_TO_TICKS(1500));
+    // The logo's transfer-done callbacks mark an LVGL flush ready that never started, which
+    // is harmless before any buffers exist.
+    boot_logo();
+    ESP_LOGI(kTag, "panel up, logo shown");
+    display_fade(0, 100, 700);
+    vTaskDelay(pdMS_TO_TICKS(900));
+    display_fade(100, 0, 350);
 
     const size_t buf_bytes = kSize * kBufLines * 2;
     void* b1 = heap_caps_malloc(buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);

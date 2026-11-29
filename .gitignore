@@ -7,3 +7,4 @@ firmware/sdkconfig.old
 firmware/build-selftest/
 .worktrees/
 .cache/
+firmware/build-halo/

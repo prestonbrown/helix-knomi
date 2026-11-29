@@ -27,6 +27,7 @@ private:
     lv_obj_t* cross_b_ = nullptr;
     lv_obj_t* pause_a_ = nullptr;
     lv_obj_t* pause_b_ = nullptr;
+    bool centered_ = false;  // the two small lines moved to the middle (states with no number)
 };
 
 void format_duration(char* out, size_t n, float seconds);  // "1h 12m", "8m", "45s"

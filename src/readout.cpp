@@ -164,6 +164,16 @@ void Readout::update(const FaceModel& m, bool show_clock) {
             break;
     }
 
+    // With no number or glyph the two small lines would sit low around an empty middle, so
+    // they move up to the center, the first one larger.
+    const bool centered = m.state == FaceState::Offline;
+    if (centered != centered_) {
+        centered_ = centered;
+        lv_obj_align(sub1_, LV_ALIGN_CENTER, 0, centered ? -14 : 52);
+        lv_obj_align(sub2_, LV_ALIGN_CENTER, 0, centered ? 14 : 72);
+        lv_obj_set_width(sub2_, centered ? 200 : 170);
+    }
+
     ui::set_text(top_, top);
     ui::set_text(big_, big);
     ui::set_text(sub1_, sub1);
@@ -172,7 +182,7 @@ void Readout::update(const FaceModel& m, bool show_clock) {
     set_text_color(big_, text, m.state == FaceState::Idle ? 220 : LV_OPA_COVER);
     set_text_color(sub1_, text, glyph ? LV_OPA_COVER : 200);
     set_text_color(sub2_, text, 150);
-    ui::set_text_font(sub1_, glyph ? &font_bold_18 : &font_bold_14);
+    ui::set_text_font(sub1_, glyph || centered ? &font_bold_18 : &font_bold_14);
     show_glyph(glyph, text, glyph_opa);
 }
 
