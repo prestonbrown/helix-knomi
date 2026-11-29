@@ -73,15 +73,33 @@ BTT's published KNOMI 2 partition table (`knomi2_partitions.bin`):
 | coredump | data/coredump | 0xff0000 | 64 KB |
 
 - An OTA install cannot change the partition table or the bootloader. **We keep BTT's table
-  forever** and build our image to it: the app fits a 4.5 MB slot (target: under 2 MB), and
-  assets and settings live in the `spiffs` partition, whatever filesystem we put in it.
-- **The bootloader stays BTT's** (Arduino core, ESP-IDF 4.4 era). Our app must boot from it.
-  This is the top risk and gets proven with a throwaway image before anything else ships.
-- The stock bootloader likely has no app rollback, so our app must be robust on its own:
-  update page early in boot, mark itself good only after WiFi and the update page are up,
-  and never block the update page behind Moonraker.
-- The first install goes through the stock web page's "Update FW" upload. Later installs use
-  our own update page; a GitHub-release check is optional.
+  forever** and build our image to it: the app fits a 4.5 MB slot (target: under 2 MB).
+- **We never write the `spiffs` partition.** It holds the stock firmware's GIFs, so leaving
+  it alone makes going back to stock lossless: upload BTT's `knomi2_firmware.bin` through our
+  update page. Fonts and images are compiled into the app; settings live in NVS.
+- **The bootloader stays BTT's: ESP-IDF v4.4.5** (from its strings). Proven 2026-11-28 on an
+  ESP32-S3R8 board (the K-Touch, same chip, PSRAM and flash) carrying BTT's bootloader and
+  partition table byte for byte: our IDF 5.5.5 probe booted from app0, wrote app1 through the
+  OTA API and booted from it, then installed a different build over HTTP into app0 and booted
+  that. Both directions of the slot switch work.
+- The stock bootloader has no app rollback (no rollback strings in it), so our app must be
+  robust on its own: update page up before the display or Moonraker code runs, and never
+  blocked behind Moonraker.
+- The first install goes through the stock web page's "Update FW" upload: a multipart POST to
+  `/update` (KNOMI-NG documents `curl -F "MD5=<md5>" -F "firmware=@fw.bin;filename=firmware"
+  http://<knomi>/update`). Later installs use our page: a raw POST of the image to `/update`.
+- WiFi: the probe joins with credentials esp_wifi already holds in NVS (`nvs.net80211`). KNOMI-NG
+  reports that recent stock firmware keeps its own format, so on a real KNOMI expect the setup
+  access point on first boot.
+
+### Prior art
+
+Other open firmwares for the KNOMI 2, for comparison and pin cross-checks:
+[KNOMI-NG](https://github.com/thediymaker/voron-knomi) (MIT, Arduino; drawn eyes, thumbnail
+progress, Box Turtle screen; keeps the stock table and installs over stock OTA),
+[DiverOfDark/KNOMI](https://github.com/DiverOfDark/KNOMI) (its own partition table), and
+[knomi-toolchanger](https://github.com/PrintStructor/knomi-toolchanger). None aims at reading
+from across the room, theme matching with a main screen, or accelerometer-driven faces.
 
 ## Architecture
 
@@ -204,7 +222,10 @@ rotate them. They are re-implemented here, not shared.
    update page, nothing else. Install it over the stock "Update FW" page on the test unit,
    then replace it from our own update page. Only after this works does anything else
    go onto the device.
-4. **Display throughput** on the device: SPI clock, DMA, fps for each face.
+4. **Display throughput** on the device: SPI clock, DMA, fps for each face. The probe's main
+   loop measured 12 to 14 frames per second on the K-Touch (no SPI panel attached there), so
+   rendering cost needs profiling on the real KNOMI: shadows, full-screen redraws and the
+   loop's own delay are the first suspects.
 5. Moonraker live data, Slosh with the real accelerometer, setup portal, themes, the
    HelixScreen theme writer.
 6. Screensavers, release packaging, user install docs.
