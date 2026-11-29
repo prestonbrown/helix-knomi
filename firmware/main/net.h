@@ -13,4 +13,7 @@ void net_start();
 // "192.168.1.246", "AP helix-knomi-90a1 (192.168.4.1)", or "connecting".
 std::string net_status();
 
+// Extra lines appended to GET /status (the display profile).
+void net_set_report(const std::string& text);
+
 }  // namespace knomi::hw
