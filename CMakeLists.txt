@@ -12,9 +12,14 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(KNOMI_SIM_SDL "Build the simulator's SDL window" ON)
 
 # Core logic: no LVGL, testable on its own.
-add_library(knomi_core STATIC src/face_state.cpp src/palette.cpp
+add_library(cjson STATIC lib/cjson/cJSON.c)
+target_include_directories(cjson PUBLIC lib/cjson)
+target_link_libraries(cjson PUBLIC m)
+
+add_library(knomi_core STATIC src/face_state.cpp src/palette.cpp src/settings.cpp src/dns_reply.cpp
     src/accel_filter.cpp src/sensor_codec.cpp)
 target_include_directories(knomi_core PUBLIC src)
+target_link_libraries(knomi_core PUBLIC cjson)
 target_compile_options(knomi_core PRIVATE -Wall -Wextra)
 
 # LVGL, compiled from source with the simulator's lv_conf.h.
@@ -47,6 +52,7 @@ add_executable(knomi-sim sim/main.cpp sim/scenario.cpp)
 target_link_libraries(knomi-sim PRIVATE knomi_ui)
 
 enable_testing()
-add_executable(knomi-tests tests/test_main.cpp tests/test_face_state.cpp tests/test_sensors.cpp)
+add_executable(knomi-tests tests/test_main.cpp tests/test_face_state.cpp tests/test_settings.cpp
+    tests/test_sensors.cpp)
 target_link_libraries(knomi-tests PRIVATE knomi_core)
 add_test(NAME knomi-tests COMMAND knomi-tests)

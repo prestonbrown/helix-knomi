@@ -19,6 +19,7 @@
 #include "net.h"
 #include "nvs_flash.h"
 #include "scenario.h"
+#include "settings_store.h"
 
 LV_FONT_DECLARE(font_bold_14);
 
@@ -75,6 +76,8 @@ extern "C" void app_main() {
 
     // Network before anything that could fail on this board: the update page must come up
     // even if the panel code is wrong.
+    const Settings stored = hw::settings_load();
+    ESP_LOGI(kTag, "settings: %s", to_json(stored).c_str());
     hw::net_start();
     if (!hw::display_init()) {
         ESP_LOGE(kTag, "no display; staying up for the update page");
