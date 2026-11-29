@@ -27,6 +27,7 @@
 #include "nvs_flash.h"
 #include "scenario.h"
 #include "settings_store.h"
+#include "updater.h"
 
 using namespace knomi;
 
@@ -113,6 +114,7 @@ extern "C" void app_main() {
     // Network before anything that could fail on this board: the update page must come up
     // even if the panel code is wrong.
     hw::net_start();
+    hw::updater_start();
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     esp_netif_sntp_init(&sntp);
 
@@ -193,6 +195,8 @@ extern "C" void app_main() {
             }
             m.snap = latest;
         }
+
+        hw::updater_set_printer_busy(m.snap.job == JobState::Printing || m.snap.job == JobState::Paused);
 
         std::optional<Palette> incoming;
         if (palette_slot.take(incoming) && !same_palette(incoming, helix_palette)) {

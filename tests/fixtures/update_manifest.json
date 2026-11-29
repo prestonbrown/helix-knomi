@@ -1,0 +1,13 @@
+{
+  "version": "0.1.0",
+  "tag": "v0.1.0",
+  "notes": "First",
+  "published_at": "2026-11-29T06:03:25Z",
+  "assets": {
+    "knomi2": {
+      "url": "https://releases.helixscreen.org/knomi/releases/v0.1.0/helix-knomi-knomi2.bin",
+      "sha256": "1c85be4b7f548a0ba737d0f9263e356aa81db8c9a221312a61522990de4e66bb",
+      "size": 1657520
+    }
+  }
+}

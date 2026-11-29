@@ -33,4 +33,24 @@ and done-hold time; `/` keeps the status and firmware update page.
 | `GET /api/wifi/scan`, `POST /api/wifi/join`, `GET /api/wifi/state`, `POST /api/restart` | setup flow |
 
 Settings live in NVS namespace `knomi`: `mr_host`, `mr_port`, `face`, `colors`, `bright`,
-`saver`, `done_hold`.
+`saver`, `done_hold`, `tz`, `channel`.
+
+## Updates from the release server
+
+The firmware version is the `VERSION` file. After boot (once WiFi and the clock are up) and
+every six hours the unit fetches `https://releases.helixscreen.org/knomi/<channel>/manifest.json`
+(`stable` or `beta`, the `channel` setting) and compares it to the running version. It never
+installs by itself: the Firmware update section of `/settings` shows the latest version and notes,
+and its Install button streams the image into the other slot, checks size and SHA-256, arms the
+boot guard, selects the slot and restarts. Installs are refused while the printer is printing or
+paused. The raw `POST /update` upload still works.
+
+| Endpoint | |
+|---|---|
+| `GET /api/update` | `{"current","latest","available","notes","channel","state","progress","error","printing"}`; `state` is `idle`, `checking`, `downloading`, `verifying`, `installing` or `error` |
+| `POST /api/update/check`, `POST /api/update/install` | queue a check, or an install of the version the last check found |
+
+Manifest: `{"version","tag","notes","published_at","assets":{"knomi2":{"url","sha256","size"}}}`,
+written by `scripts/make-manifest.py`. Pushing a `v<VERSION>` tag runs `.github/workflows/release.yml`,
+which builds the image and uploads it and the manifests to R2 (secrets `R2_ACCESS_KEY_ID`,
+`R2_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID`; optional variables `R2_BUCKET_NAME`, `R2_PUBLIC_URL`).

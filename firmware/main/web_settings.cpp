@@ -16,6 +16,7 @@
 #include "net.h"
 #include "settings.h"
 #include "settings_store.h"
+#include "updater.h"
 
 namespace knomi::hw {
 
@@ -49,6 +50,9 @@ button.alt{background:#2b3842;color:inherit}a{color:#7fd8c0}.row{display:flex;ga
 .row>*{flex:1}.row>.port{flex:0 0 6em}.msg{min-height:1.4em;margin:.6em 0;color:#9fb0ba}
 .err{color:#ff7a7a}.pick{padding:.5em;border:1px solid #394650;border-radius:6px;margin:.3em 0;cursor:pointer}
 .pick small{color:#9fb0ba;display:block}.hide{display:none}
+.bar{height:.6em;background:#1b232a;border-radius:4px;overflow:hidden;margin:.6em 0}
+.bar>div{height:100%;width:0;background:#1fbf8f;transition:width .3s}
+pre.notes{white-space:pre-wrap;background:#1b232a;padding:.6em;border-radius:6px;max-height:12em;overflow:auto;font:inherit;font-size:.9em}
 </style></head><body>
 )HTML";
 
@@ -90,14 +94,38 @@ const char kSettingsBody[] = R"HTML(<h1>helix-knomi settings</h1>
 <option>MST7MDT,M3.2.0,M11.1.0<option>PST8PDT,M3.2.0,M11.1.0<option>GMT0BST,M3.5.0/1,M10.5.0
 <option>CET-1CEST,M3.5.0,M10.5.0/3<option>AEST-10AEDT,M10.1.0,M4.1.0/3</datalist>
 <button onclick=save()>Save</button><div id=smsg class=msg></div>
+<h2>Firmware update</h2>
+<div>Running <b id=uc>?</b> &middot; latest <b id=ul>not checked</b></div>
+<label for=chan>Update channel</label><select id=chan onchange=uchannel()><option>stable<option>beta</select>
+<pre id=un class="notes hide"></pre>
+<div id=ubar class="bar hide"><div id=ubf></div></div><div id=umsg class=msg></div>
+<button id=ucheckb class=alt onclick=ucheck()>Check for updates</button>
+<button id=uinstb class=hide onclick=uinstall()>Install</button>
 <script>
 function fill(s){host.value=s.mr_host;port.value=s.mr_port;face.value=s.face;colors.value=s.colors;
-bright.value=s.brightness;bv.textContent=s.brightness;saver.value=s.saver;hold.value=s.done_hold_min;tz.value=s.tz}
+bright.value=s.brightness;bv.textContent=s.brightness;saver.value=s.saver;hold.value=s.done_hold_min;tz.value=s.tz;chan.value=s.channel}
 function save(){say('smsg','Saving...');api('/api/settings',{mr_host:host.value,mr_port:+port.value,
 face:face.value,colors:colors.value,brightness:+bright.value,saver:saver.value,
-done_hold_min:+hold.value,tz:tz.value}).then(s=>{if(s.error)say('smsg',s.error,1);else{fill(s);say('smsg','Saved.')}})
+done_hold_min:+hold.value,tz:tz.value,channel:chan.value}).then(s=>{if(s.error)say('smsg',s.error,1);else{fill(s);say('smsg','Saved.')}})
 .catch(e=>say('smsg','Failed: '+e,1))}
-api('/api/settings').then(fill);discover();
+function urender(u){uc.textContent=u.current;ul.textContent=u.latest||'not checked';
+const busy=['checking','downloading','verifying','installing'].indexOf(u.state)>=0;
+un.textContent=u.notes||'';un.className='notes'+(u.available&&u.notes?'':' hide');
+ubar.className='bar'+(u.state=='downloading'||u.state=='verifying'?'':' hide');ubf.style.width=u.progress+'%';
+ucheckb.disabled=busy;uinstb.disabled=busy||u.printing;
+uinstb.className=u.available?'':'hide';uinstb.textContent='Install '+u.latest;window.ustate=u.state;
+let m=u.state=='error'?u.error:u.state=='idle'?(u.available?'Version '+u.latest+' is available.'+
+(u.printing?' Waiting for the print to finish.':''):(u.latest?'Up to date.':'')):u.state=='installing'?
+'Installing. The unit restarts in a moment.':u.state[0].toUpperCase()+u.state.slice(1)+'...';
+say('umsg',m,u.state=='error');if(busy)setTimeout(uref,1000)}
+function uref(){api('/api/update').then(u=>{urender(u);if(window.restarting)location.reload()})
+.catch(()=>{if(window.restarting||window.ustate=='installing'){window.restarting=1;
+say('umsg','Restarting...');setTimeout(uref,2000)}})}
+function ucheck(){say('umsg','Checking...');api('/api/update/check',{}).then(u=>{if(u.error)say('umsg',u.error,1);else uref()})}
+function uinstall(){if(!confirm('Install '+ul.textContent+' now? The unit restarts.'))return;
+api('/api/update/install',{}).then(u=>{if(u.error)say('umsg',u.error,1);else{window.restarting=0;uref()}})}
+function uchannel(){api('/api/settings',{channel:chan.value}).then(s=>{if(s.error)say('umsg',s.error,1);else ucheck()})}
+api('/api/settings').then(fill);discover();uref();
 </script></body></html>
 )HTML";
 
@@ -198,6 +226,34 @@ esp_err_t post_api_settings(httpd_req_t* r) {
     if (!settings_save(s)) return send_error(r, "could not store the settings");
     ESP_LOGI(kTag, "settings saved: %s", to_json(s).c_str());
     return send_json(r, to_json(settings_current()));
+}
+
+// ---- firmware update ----
+
+esp_err_t get_api_update(httpd_req_t* r) {
+    const UpdateStatus s = updater_status();
+    Json o(cJSON_CreateObject());
+    cJSON_AddStringToObject(o.get(), "current", s.current.c_str());
+    cJSON_AddStringToObject(o.get(), "latest", s.latest.c_str());
+    cJSON_AddBoolToObject(o.get(), "available", s.available);
+    cJSON_AddStringToObject(o.get(), "notes", s.notes.c_str());
+    cJSON_AddStringToObject(o.get(), "channel", s.channel.c_str());
+    cJSON_AddStringToObject(o.get(), "state", s.state.c_str());
+    cJSON_AddNumberToObject(o.get(), "progress", s.progress);
+    cJSON_AddStringToObject(o.get(), "error", s.error.c_str());
+    cJSON_AddBoolToObject(o.get(), "printing", s.printer_busy);
+    return send_json(r, print(o));
+}
+
+esp_err_t post_api_update_check(httpd_req_t* r) {
+    if (!updater_request_check()) return send_error(r, "an update is already in progress");
+    return send_json(r, "{\"queued\":true}");
+}
+
+esp_err_t post_api_update_install(httpd_req_t* r) {
+    const std::string why = updater_request_install();
+    if (!why.empty()) return send_error(r, why);
+    return send_json(r, "{\"queued\":true}");
 }
 
 // ---- discovery ----
@@ -379,6 +435,9 @@ void web_settings_register(httpd_handle_t s) {
         {"/api/wifi/join", HTTP_POST, post_api_wifi_join, nullptr},
         {"/api/wifi/state", HTTP_GET, get_api_wifi_state, nullptr},
         {"/api/restart", HTTP_POST, post_api_restart, nullptr},
+        {"/api/update", HTTP_GET, get_api_update, nullptr},
+        {"/api/update/check", HTTP_POST, post_api_update_check, nullptr},
+        {"/api/update/install", HTTP_POST, post_api_update_install, nullptr},
     };
     for (const auto& u : uris) httpd_register_uri_handler(s, &u);
     httpd_register_err_handler(s, HTTPD_404_NOT_FOUND, not_found);

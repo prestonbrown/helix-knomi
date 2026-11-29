@@ -17,7 +17,7 @@ target_include_directories(cjson PUBLIC lib/cjson)
 target_link_libraries(cjson PUBLIC m)
 
 add_library(knomi_core STATIC src/face_state.cpp src/palette.cpp src/settings.cpp src/dns_reply.cpp
-    src/accel_filter.cpp src/sensor_codec.cpp)
+    src/accel_filter.cpp src/sensor_codec.cpp src/version_compare.cpp src/update_manifest.cpp)
 target_include_directories(knomi_core PUBLIC src)
 target_link_libraries(knomi_core PUBLIC cjson)
 target_compile_options(knomi_core PRIVATE -Wall -Wextra)
@@ -64,7 +64,7 @@ target_link_libraries(knomi-sim PRIVATE knomi_ui)
 
 enable_testing()
 add_executable(knomi-tests tests/test_main.cpp tests/test_face_state.cpp tests/test_settings.cpp
-    tests/test_sensors.cpp tests/test_moonraker.cpp)
+    tests/test_sensors.cpp tests/test_moonraker.cpp tests/test_version.cpp tests/test_update_manifest.cpp)
 target_link_libraries(knomi-tests PRIVATE knomi_core knomi_moonraker)
 target_compile_definitions(knomi-tests PRIVATE KNOMI_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 add_test(NAME knomi-tests COMMAND knomi-tests)

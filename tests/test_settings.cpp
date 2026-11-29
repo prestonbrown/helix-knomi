@@ -120,3 +120,17 @@ TEST("an AAAA query gets an empty answer and garbage gets none") {
     const size_t na = query(q, 1);
     CHECK(build_dns_reply(q, na, 0xC0A80401, r, na + 3) == 0);  // buffer too small for the answer
 }
+
+TEST("channel defaults to stable, accepts beta and rejects anything else") {
+    Settings s;
+    CHECK(s.channel == "stable");
+    std::string err;
+    CHECK(apply_json(s, "{\"channel\":\"beta\"}", &err));
+    CHECK(s.channel == "beta");
+    Settings back;
+    CHECK(apply_json(back, to_json(s).c_str(), &err));
+    CHECK(back.channel == "beta");
+    CHECK(!apply_json(s, "{\"channel\":\"nightly\"}", &err));
+    CHECK(s.channel == "beta");
+    CHECK(!apply_json(s, "{\"channel\":3}", &err));
+}

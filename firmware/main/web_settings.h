@@ -10,6 +10,11 @@
 //   POST /api/wifi/join     {"ssid","pass"}: try the network (setup AP stays up)
 //   GET  /api/wifi/state    join progress and the access point name
 //   POST /api/restart       restart the unit
+//   GET  /api/update        {"current","latest","available","notes","channel","state","progress",
+//                            "error","printing"}; state is idle|checking|downloading|verifying|
+//                            installing|error
+//   POST /api/update/check  queue a manifest check
+//   POST /api/update/install  queue an install of the version the last check found
 // Unknown paths redirect to /setup while the setup access point is up (captive portal).
 #pragma once
 
