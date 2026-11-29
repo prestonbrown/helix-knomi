@@ -10,11 +10,10 @@
 #include <vector>
 
 #include "boot_guard.h"
+#include "discovery.h"
 #include "cJSON.h"
 #include "esp_log.h"
 #include "esp_wifi.h"
-#include "lwip/sockets.h"
-#include "mdns.h"
 #include "net.h"
 #include "settings.h"
 #include "settings_store.h"
@@ -26,11 +25,6 @@ namespace {
 
 constexpr const char* kTag = "web";
 constexpr size_t kMaxBody = 1024;
-constexpr uint16_t kMoonrakerPort = 7125;
-constexpr int kMdnsMoonrakerMs = 2500;
-constexpr int kMdnsHttpMs = 1500;
-constexpr int kProbeMs = 300;
-constexpr size_t kMaxHttpProbes = 10;
 constexpr uint16_t kMaxScanResults = 20;
 
 struct JsonDeleter {
@@ -65,11 +59,15 @@ function api(path,body){return fetch(path,body===undefined?{}:{method:'POST',
 headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json())}
 function say(id,text,bad){const e=$(id);e.textContent=text;e.className='msg'+(bad?' err':'')}
 function esc(t){const d=document.createElement('div');d.textContent=t;return d.innerHTML}
-function discover(){say('dmsg','Looking for printers...');$('list').innerHTML='';
-api('/api/discover').then(a=>{say('dmsg',a.length?'Tap one to use it:':'None found. Enter the address below.');
+function discover(){say('dmsg','Looking for printers...');dpoll('?scan=1')}
+function dpoll(q){api('/api/discover'+(q||'')).then(d=>{const a=d.printers;
+const pct=d.total?Math.round(100*d.probed/d.total):0;
+say('dmsg',d.scanning?'Looking for printers... '+pct+'%'+(a.length?' Tap one to use it:':''):
+a.length?'Tap one to use it:':'None found. Enter the address below.');
 $('list').innerHTML=a.map((p,i)=>'<div class=pick onclick="pick('+i+')">'+esc(p.name)+
-'<small>'+esc(p.host)+':'+p.port+'</small></div>').join('');window.found=a})
-.catch(()=>say('dmsg','Search failed. Enter the address below.',1))}
+'<small>'+esc(p.host)+':'+p.port+'</small></div>').join('');window.found=a;
+if(d.scanning||q)setTimeout(dpoll,1500)}).catch(()=>{say('dmsg','Search failed. Enter the address below.',1);
+if(q)setTimeout(dpoll,3000)})}
 function pick(i){const p=window.found[i];$('host').value=p.host;$('port').value=p.port}
 </script>
 )HTML";
@@ -262,102 +260,29 @@ esp_err_t post_api_update_install(httpd_req_t* r) {
 
 // ---- discovery ----
 
-struct Found {
-    std::string name, host, hostname;
-    uint16_t port = 0;
-    std::string source;
-};
-
-bool first_ipv4(const mdns_result_t* r, std::string* out) {
-    for (const mdns_ip_addr_t* a = r->addr; a; a = a->next) {
-        if (a->addr.type != ESP_IPADDR_TYPE_V4) continue;
-        char ip[16];
-        snprintf(ip, sizeof ip, IPSTR, IP2STR(&a->addr.u_addr.ip4));
-        *out = ip;
-        return true;
-    }
-    return false;
-}
-
-// True if something accepts a TCP connection on ip:port within kProbeMs.
-bool port_open(const std::string& ip, uint16_t port) {
-    const int s = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
-    if (s < 0) return false;
-    sockaddr_in a = {};
-    a.sin_family = AF_INET;
-    a.sin_port = htons(port);
-    a.sin_addr.s_addr = inet_addr(ip.c_str());
-    fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
-    bool open = false;
-    if (connect(s, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0) {
-        open = true;
-    } else if (errno == EINPROGRESS) {
-        fd_set w;
-        FD_ZERO(&w);
-        FD_SET(s, &w);
-        timeval tv = {0, kProbeMs * 1000};
-        int err = 0;
-        socklen_t len = sizeof err;
-        open = select(s + 1, nullptr, &w, nullptr, &tv) > 0 && getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &len) == 0 &&
-               err == 0;
-    }
-    close(s);
-    return open;
-}
-
-// Moonraker publishes _moonraker._tcp (its zeroconf component). Anything else on the LAN
-// that advertises _http._tcp is probed on 7125, which finds Moonraker installs that have
-// zeroconf off; each probe is bounded by kProbeMs and at most kMaxHttpProbes are made.
-std::vector<Found> discover() {
-    std::vector<Found> found;
-    auto have = [&](const std::string& ip) {
-        return std::any_of(found.begin(), found.end(), [&](const Found& f) { return f.host == ip; });
-    };
-    mdns_result_t* res = nullptr;
-    if (mdns_query_ptr("_moonraker", "_tcp", kMdnsMoonrakerMs, 16, &res) == ESP_OK) {
-        for (const mdns_result_t* r = res; r; r = r->next) {
-            Found f;
-            if (!first_ipv4(r, &f.host) || have(f.host)) continue;
-            f.name = r->instance_name ? r->instance_name : (r->hostname ? r->hostname : f.host);
-            f.hostname = r->hostname ? r->hostname : "";
-            f.port = r->port ? r->port : kMoonrakerPort;
-            f.source = "moonraker";
-            found.push_back(f);
-        }
-        mdns_query_results_free(res);
-    }
-    res = nullptr;
-    const std::string self = net_sta_ip();
-    if (mdns_query_ptr("_http", "_tcp", kMdnsHttpMs, 32, &res) == ESP_OK) {
-        size_t probes = 0;
-        for (const mdns_result_t* r = res; r && probes < kMaxHttpProbes; r = r->next) {
-            Found f;
-            if (!first_ipv4(r, &f.host) || f.host == self || have(f.host)) continue;
-            probes++;
-            if (!port_open(f.host, kMoonrakerPort)) continue;
-            f.name = r->hostname ? r->hostname : f.host;
-            f.hostname = r->hostname ? r->hostname : "";
-            f.port = kMoonrakerPort;
-            f.source = "http";
-            found.push_back(f);
-        }
-        mdns_query_results_free(res);
-    }
-    return found;
-}
-
+// {"scanning","probed","total","printers":[{"name","host","hostname","port","source"}]}.
+// `?scan=1` asks for a new scan; the page then polls until `scanning` is false.
 esp_err_t get_api_discover(httpd_req_t* r) {
-    Json arr(cJSON_CreateArray());
-    for (const Found& f : discover()) {
-        cJSON* o = cJSON_CreateObject();
-        cJSON_AddStringToObject(o, "name", f.name.c_str());
-        cJSON_AddStringToObject(o, "host", f.host.c_str());
-        cJSON_AddStringToObject(o, "hostname", f.hostname.c_str());
-        cJSON_AddNumberToObject(o, "port", f.port);
-        cJSON_AddStringToObject(o, "source", f.source.c_str());
-        cJSON_AddItemToArray(arr.get(), o);
+    char q[32] = {}, v[4] = {};
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK && httpd_query_key_value(q, "scan", v, sizeof v) == ESP_OK &&
+        v[0] == '1')
+        discovery_request();
+    const DiscoveryState st = discovery_state();
+    Json o(cJSON_CreateObject());
+    cJSON_AddBoolToObject(o.get(), "scanning", st.scanning);
+    cJSON_AddNumberToObject(o.get(), "probed", st.probed);
+    cJSON_AddNumberToObject(o.get(), "total", st.total);
+    cJSON* arr = cJSON_AddArrayToObject(o.get(), "printers");
+    for (const Printer& p : st.printers) {
+        cJSON* e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "name", p.name.c_str());
+        cJSON_AddStringToObject(e, "host", p.host.c_str());
+        cJSON_AddStringToObject(e, "hostname", p.hostname.c_str());
+        cJSON_AddNumberToObject(e, "port", p.port);
+        cJSON_AddStringToObject(e, "source", p.source.c_str());
+        cJSON_AddItemToArray(arr, e);
     }
-    return send_json(r, print(arr));
+    return send_json(r, print(o));
 }
 
 // ---- WiFi ----

@@ -21,6 +21,7 @@
 #include "face_state.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "discovery.h"
 #include "lis2dw12.h"
 #include "moonraker/latest_slot.h"
 #include "moonraker_ws.h"
@@ -179,6 +180,7 @@ extern "C" void app_main() {
     ESP_LOGI(kTag, "settings: %s", to_json(applied).c_str());
     apply_tz(applied.tz);
     hw::updater_start();
+    hw::discovery_start();
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     esp_netif_sntp_init(&sntp);
 
