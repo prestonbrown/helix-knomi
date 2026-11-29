@@ -1,0 +1,38 @@
+{
+ "result": {
+  "klippy_connected": true,
+  "klippy_state": "ready",
+  "components": [
+   "secrets",
+   "template",
+   "klippy_connection",
+   "jsonrpc",
+   "internal_transport",
+   "application",
+   "websockets",
+   "database",
+   "dbus_manager",
+   "file_manager",
+   "authorization",
+   "klippy_apis",
+   "shell_command",
+   "machine",
+   "data_store",
+   "proc_stats",
+   "job_state",
+   "job_queue",
+   "history",
+   "http_client",
+   "announcements",
+   "webcam",
+   "extensions",
+   "timelapse",
+   "helix_print",
+   "update_manager",
+   "octoprint_compat",
+   "spoolman"
+  ],
+  "moonraker_version": "v0.10.0-31-gd5ee171",
+  "websocket_count": 5
+ }
+}

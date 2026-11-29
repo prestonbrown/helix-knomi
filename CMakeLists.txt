@@ -22,6 +22,12 @@ target_include_directories(knomi_core PUBLIC src)
 target_link_libraries(knomi_core PUBLIC cjson)
 target_compile_options(knomi_core PRIVATE -Wall -Wextra)
 
+# Moonraker JSON-RPC protocol: the session that turns messages into a snapshot.
+add_library(knomi_moonraker STATIC src/moonraker/protocol.cpp)
+target_include_directories(knomi_moonraker PUBLIC src)
+target_link_libraries(knomi_moonraker PUBLIC knomi_core cjson)
+target_compile_options(knomi_moonraker PRIVATE -Wall -Wextra)
+
 # LVGL, compiled from source with the simulator's lv_conf.h.
 file(GLOB_RECURSE LVGL_SOURCES CONFIGURE_DEPENDS lib/lvgl/src/*.c)
 add_library(lvgl STATIC ${LVGL_SOURCES})
@@ -58,6 +64,7 @@ target_link_libraries(knomi-sim PRIVATE knomi_ui)
 
 enable_testing()
 add_executable(knomi-tests tests/test_main.cpp tests/test_face_state.cpp tests/test_settings.cpp
-    tests/test_sensors.cpp)
-target_link_libraries(knomi-tests PRIVATE knomi_core)
+    tests/test_sensors.cpp tests/test_moonraker.cpp)
+target_link_libraries(knomi-tests PRIVATE knomi_core knomi_moonraker)
+target_compile_definitions(knomi-tests PRIVATE KNOMI_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 add_test(NAME knomi-tests COMMAND knomi-tests)

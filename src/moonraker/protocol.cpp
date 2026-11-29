@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "moonraker/protocol.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+
+#include "cJSON.h"
+
+namespace knomi::mr {
+
+namespace {
+
+constexpr int kThemeVersion = 1;
+constexpr const char* kClientName = "helix-knomi";
+constexpr const char* kClientVersion = "0.1.0";
+
+struct JsonDeleter {
+    void operator()(cJSON* j) const { cJSON_Delete(j); }
+};
+using Json = std::unique_ptr<cJSON, JsonDeleter>;
+
+const cJSON* member(const void* obj, const char* key) {
+    return obj ? cJSON_GetObjectItemCaseSensitive(static_cast<const cJSON*>(obj), key) : nullptr;
+}
+
+bool as_number(const cJSON* j, float& out) {
+    if (!cJSON_IsNumber(j)) return false;
+    out = static_cast<float>(j->valuedouble);
+    return true;
+}
+
+// A number, or null (Klipper reports "no layer info" as null). False for anything else.
+bool as_int_or_null(const cJSON* j, int& out) {
+    if (cJSON_IsNull(j)) {
+        out = 0;
+        return true;
+    }
+    if (!cJSON_IsNumber(j)) return false;
+    out = j->valueint < 0 ? 0 : j->valueint;
+    return true;
+}
+
+bool as_string(const cJSON* j, std::string& out) {
+    if (!cJSON_IsString(j) || !j->valuestring) return false;
+    out = j->valuestring;
+    return true;
+}
+
+cJSON* add_array(cJSON* parent, const char* key, std::initializer_list<const char*> items) {
+    cJSON* a = cJSON_AddArrayToObject(parent, key);
+    for (const char* it : items) cJSON_AddItemToArray(a, cJSON_CreateString(it));
+    return a;
+}
+
+std::optional<JobState> job_state(const std::string& s) {
+    if (s == "standby") return JobState::Standby;
+    if (s == "printing") return JobState::Printing;
+    if (s == "paused") return JobState::Paused;
+    if (s == "complete") return JobState::Complete;
+    if (s == "cancelled") return JobState::Cancelled;
+    if (s == "error") return JobState::Error;
+    return std::nullopt;
+}
+
+std::optional<KlippyState> klippy_state(const std::string& s) {
+    if (s == "ready") return KlippyState::Ready;
+    if (s == "startup") return KlippyState::Startup;
+    if (s == "shutdown") return KlippyState::Shutdown;
+    if (s == "error") return KlippyState::Error;
+    if (s == "disconnected") return KlippyState::Disconnected;
+    return std::nullopt;
+}
+
+float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
+
+}  // namespace
+
+bool operator==(const Palette& a, const Palette& b) {
+    return a.primary == b.primary && a.secondary == b.secondary && a.success == b.success &&
+           a.warning == b.warning && a.danger == b.danger && a.info == b.info &&
+           a.screen_bg == b.screen_bg && a.text == b.text;
+}
+
+bool operator==(const PrinterSnapshot& a, const PrinterSnapshot& b) {
+    return a.klippy == b.klippy && a.job == b.job && a.progress == b.progress &&
+           a.nozzle == b.nozzle && a.nozzle_target == b.nozzle_target && a.bed == b.bed &&
+           a.bed_target == b.bed_target && a.layer == b.layer && a.layer_total == b.layer_total &&
+           a.print_duration_s == b.print_duration_s && a.slicer_estimate_s == b.slicer_estimate_s &&
+           a.message == b.message && a.printer_name == b.printer_name && a.host == b.host &&
+           a.filament_rgb == b.filament_rgb && a.has_filament_color == b.has_filament_color;
+}
+
+bool parse_hex_color(const char* text, uint32_t& out) {
+    if (!text || text[0] != '#' || std::strlen(text) != 7) return false;
+    uint32_t v = 0;
+    for (int i = 1; i < 7; ++i) {
+        const char c = text[i];
+        uint32_t d;
+        if (c >= '0' && c <= '9') d = static_cast<uint32_t>(c - '0');
+        else if (c >= 'a' && c <= 'f') d = static_cast<uint32_t>(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = static_cast<uint32_t>(c - 'A' + 10);
+        else return false;
+        v = (v << 4) | d;
+    }
+    out = v;
+    return true;
+}
+
+Session::Session() { snap_.klippy = KlippyState::Disconnected; }
+
+// Takes ownership of `params_owned` (a cJSON*, or null for no params).
+int Session::send(const char* method, void* params_owned, Kind kind, const std::string& arg) {
+    const int id = next_id_++;
+    Json req(cJSON_CreateObject());
+    cJSON_AddStringToObject(req.get(), "jsonrpc", "2.0");
+    cJSON_AddStringToObject(req.get(), "method", method);
+    if (params_owned) cJSON_AddItemToObject(req.get(), "params", static_cast<cJSON*>(params_owned));
+    cJSON_AddNumberToObject(req.get(), "id", id);
+    char* text = cJSON_PrintUnformatted(req.get());
+    if (text) {
+        outgoing_.emplace_back(text);
+        cJSON_free(text);
+        pending_[id] = Pending{kind, arg};
+    }
+    return id;
+}
+
+void Session::on_connected() {
+    pending_.clear();
+    outgoing_.clear();
+
+    cJSON* ident = cJSON_CreateObject();
+    cJSON_AddStringToObject(ident, "client_name", kClientName);
+    cJSON_AddStringToObject(ident, "version", kClientVersion);
+    cJSON_AddStringToObject(ident, "type", "display");
+    cJSON_AddStringToObject(ident, "url", "https://github.com/prestonbrown/helix-knomi");
+    send("server.connection.identify", ident, Kind::Identify);
+    send("server.info", nullptr, Kind::ServerInfo);
+    request_theme();
+}
+
+Changes Session::on_disconnected() {
+    pending_.clear();
+    outgoing_.clear();
+    const PrinterSnapshot before = snap_;
+    PrinterSnapshot fresh;
+    fresh.klippy = KlippyState::Disconnected;
+    fresh.host = snap_.host;
+    fresh.printer_name = snap_.printer_name;
+    fresh.filament_rgb = snap_.filament_rgb;
+    fresh.has_filament_color = snap_.has_filament_color;
+    snap_ = fresh;
+    filename_.clear();
+    print_message_.clear();
+    webhook_message_.clear();
+    display_progress_ = sdcard_progress_ = 0.0f;
+    meta_layers_ = info_total_layer_ = 0;
+    Changes c;
+    c.snapshot = !(before == snap_);
+    return c;
+}
+
+void Session::request_theme() {
+    cJSON* p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, "namespace", "helixscreen");
+    cJSON_AddStringToObject(p, "key", "theme");
+    send("server.database.get_item", p, Kind::Theme);
+}
+
+void Session::queue_subscribe() {
+    cJSON* params = cJSON_CreateObject();
+    cJSON* objects = cJSON_AddObjectToObject(params, "objects");
+    add_array(objects, "print_stats", {"state", "filename", "print_duration", "message", "info"});
+    add_array(objects, "display_status", {"progress"});
+    add_array(objects, "virtual_sdcard", {"progress", "is_active"});
+    add_array(objects, "extruder", {"temperature", "target"});
+    add_array(objects, "heater_bed", {"temperature", "target"});
+    add_array(objects, "webhooks", {"state", "state_message"});
+    send("printer.objects.subscribe", params, Kind::Subscribe);
+}
+
+void Session::queue_metadata(const std::string& filename) {
+    cJSON* p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, "filename", filename.c_str());
+    send("server.files.metadata", p, Kind::Metadata, filename);
+}
+
+std::vector<std::string> Session::take_outgoing() {
+    std::vector<std::string> out;
+    out.swap(outgoing_);
+    return out;
+}
+
+void Session::rebuild() {
+    snap_.progress = clamp01(display_progress_ > 0.0f ? display_progress_ : sdcard_progress_);
+    const bool klippy_down = snap_.klippy == KlippyState::Shutdown || snap_.klippy == KlippyState::Error;
+    snap_.message = (klippy_down && !webhook_message_.empty()) ? webhook_message_ : print_message_;
+    snap_.layer_total = info_total_layer_ > 0 ? info_total_layer_ : meta_layers_;
+}
+
+bool Session::apply_status(const void* status) {
+    if (!status || !cJSON_IsObject(static_cast<const cJSON*>(status))) return false;
+    const PrinterSnapshot before = snap_;
+
+    if (const cJSON* ps = member(status, "print_stats")) {
+        std::string s;
+        if (as_string(member(ps, "state"), s)) {
+            if (auto js = job_state(s)) snap_.job = *js;
+        }
+        if (as_string(member(ps, "filename"), s) && s != filename_) {
+            filename_ = s;
+            snap_.slicer_estimate_s = 0.0f;
+            meta_layers_ = 0;
+            if (!filename_.empty()) queue_metadata(filename_);
+        }
+        as_number(member(ps, "print_duration"), snap_.print_duration_s);
+        if (as_string(member(ps, "message"), s)) print_message_ = s;
+        if (const cJSON* info = member(ps, "info")) {
+            int v;
+            if (as_int_or_null(member(info, "current_layer"), v)) snap_.layer = v;
+            if (as_int_or_null(member(info, "total_layer"), v)) info_total_layer_ = v;
+        }
+    }
+    if (const cJSON* ds = member(status, "display_status")) {
+        as_number(member(ds, "progress"), display_progress_);
+    }
+    if (const cJSON* vs = member(status, "virtual_sdcard")) {
+        as_number(member(vs, "progress"), sdcard_progress_);
+    }
+    if (const cJSON* ex = member(status, "extruder")) {
+        as_number(member(ex, "temperature"), snap_.nozzle);
+        as_number(member(ex, "target"), snap_.nozzle_target);
+    }
+    if (const cJSON* hb = member(status, "heater_bed")) {
+        as_number(member(hb, "temperature"), snap_.bed);
+        as_number(member(hb, "target"), snap_.bed_target);
+    }
+    if (const cJSON* wh = member(status, "webhooks")) {
+        std::string s;
+        if (as_string(member(wh, "state"), s)) {
+            if (auto ks = klippy_state(s)) snap_.klippy = *ks;
+        }
+        if (as_string(member(wh, "state_message"), s)) webhook_message_ = s;
+    }
+
+    rebuild();
+    return !(before == snap_);
+}
+
+bool Session::apply_metadata(const void* result, const std::string& file) {
+    if (file != filename_) return false;  // the job moved on while the request was in flight
+    const PrinterSnapshot before = snap_;
+    float est = 0.0f;
+    snap_.slicer_estimate_s = as_number(member(result, "estimated_time"), est) && est > 0.0f ? est : 0.0f;
+    float layers = 0.0f;
+    meta_layers_ = as_number(member(result, "layer_count"), layers) && layers > 0.0f ? static_cast<int>(layers) : 0;
+    rebuild();
+    return !(before == snap_);
+}
+
+bool Session::apply_theme(const void* root) {
+    const cJSON* err = member(root, "error");
+    std::optional<Palette> next;
+    if (err) {
+        // Not found means HelixScreen never published one; any other error is transient.
+        const cJSON* code = member(err, "code");
+        if (!cJSON_IsNumber(code) || code->valueint != 404) return false;
+    } else {
+        const cJSON* value = member(member(root, "result"), "value");
+        if (!cJSON_IsObject(value)) return false;
+        const cJSON* version = member(value, "version");
+        if (!cJSON_IsNumber(version) || version->valueint != kThemeVersion) return false;
+        Palette p;
+        auto slot = [&](const char* key, uint32_t& dst) {
+            const cJSON* c = member(value, key);
+            uint32_t v;
+            if (cJSON_IsString(c) && parse_hex_color(c->valuestring, v)) dst = v;
+        };
+        slot("primary", p.primary);
+        slot("secondary", p.secondary);
+        slot("success", p.success);
+        slot("warning", p.warning);
+        slot("danger", p.danger);
+        slot("info", p.info);
+        slot("screen_bg", p.screen_bg);
+        slot("text", p.text);
+        next = p;
+    }
+    const bool changed = next.has_value() != palette_.has_value() || (next && !(*next == *palette_));
+    palette_ = next;
+    return changed;
+}
+
+Changes Session::handle_response(int id, const void* root) {
+    Changes c;
+    auto it = pending_.find(id);
+    if (it == pending_.end()) return c;
+    const Pending p = it->second;
+    pending_.erase(it);
+
+    const bool failed = member(root, "error") != nullptr;
+    const cJSON* result = member(root, "result");
+    switch (p.kind) {
+        case Kind::Identify: break;
+        case Kind::ServerInfo: {
+            if (failed) break;
+            std::string s;
+            const cJSON* connected = member(result, "klippy_connected");
+            if (cJSON_IsFalse(connected)) {
+                snap_.klippy = KlippyState::Disconnected;
+                c.snapshot = true;
+            } else if (as_string(member(result, "klippy_state"), s)) {
+                const auto ks = klippy_state(s);
+                if (ks) {
+                    const bool differs = snap_.klippy != *ks;
+                    snap_.klippy = *ks;
+                    c.snapshot = differs;
+                    if (*ks == KlippyState::Ready) queue_subscribe();
+                }
+            }
+            break;
+        }
+        case Kind::Subscribe:
+            if (!failed) c.snapshot = apply_status(member(result, "status"));
+            break;
+        case Kind::Metadata:
+            if (!failed) c.snapshot = apply_metadata(result, p.arg);
+            break;
+        case Kind::Theme:
+            c.palette = apply_theme(root);
+            break;
+    }
+    return c;
+}
+
+Changes Session::handle_notification(const std::string& method, const void* params) {
+    Changes c;
+    if (method == "notify_status_update") {
+        const cJSON* arr = static_cast<const cJSON*>(params);
+        if (cJSON_IsArray(arr)) c.snapshot = apply_status(cJSON_GetArrayItem(arr, 0));
+    } else if (method == "notify_klippy_ready") {
+        c.snapshot = snap_.klippy != KlippyState::Ready;
+        snap_.klippy = KlippyState::Ready;
+        // Klipper restarted: its objects were rebuilt, so the subscription is gone.
+        queue_subscribe();
+        request_theme();
+    } else if (method == "notify_klippy_shutdown") {
+        c.snapshot = snap_.klippy != KlippyState::Shutdown;
+        snap_.klippy = KlippyState::Shutdown;
+        rebuild();
+    } else if (method == "notify_klippy_disconnected") {
+        c.snapshot = snap_.klippy != KlippyState::Disconnected;
+        snap_.klippy = KlippyState::Disconnected;
+        rebuild();
+    }
+    return c;
+}
+
+Changes Session::handle_message(const char* text, size_t len) {
+    Json root(cJSON_ParseWithLength(text, len));
+    if (!root || !cJSON_IsObject(root.get())) return {};
+
+    const cJSON* method = member(root.get(), "method");
+    if (cJSON_IsString(method) && method->valuestring) {
+        return handle_notification(method->valuestring, member(root.get(), "params"));
+    }
+    const cJSON* id = member(root.get(), "id");
+    if (cJSON_IsNumber(id)) return handle_response(id->valueint, root.get());
+    return {};
+}
+
+}  // namespace knomi::mr
