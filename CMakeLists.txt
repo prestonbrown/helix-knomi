@@ -11,8 +11,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(KNOMI_SIM_SDL "Build the simulator's SDL window" ON)
 
-# Core logic: no LVGL, testable on its own.
-add_library(knomi_core STATIC src/face_state.cpp src/palette.cpp)
+# Core logic and pixel drawing: no LVGL, testable on its own.
+add_library(knomi_core STATIC src/face_state.cpp src/palette.cpp src/pixel_draw.cpp)
 target_include_directories(knomi_core PUBLIC src)
 target_compile_options(knomi_core PRIVATE -Wall -Wextra)
 
@@ -46,6 +46,6 @@ add_executable(knomi-sim sim/main.cpp sim/scenario.cpp)
 target_link_libraries(knomi-sim PRIVATE knomi_ui)
 
 enable_testing()
-add_executable(knomi-tests tests/test_main.cpp tests/test_face_state.cpp)
+add_executable(knomi-tests tests/test_main.cpp tests/test_face_state.cpp tests/test_pixel_draw.cpp)
 target_link_libraries(knomi-tests PRIVATE knomi_core)
 add_test(NAME knomi-tests COMMAND knomi-tests)

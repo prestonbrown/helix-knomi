@@ -1,31 +1,69 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "effects.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
+
+#include "layer_pixels.h"
 
 namespace knomi::fx {
 
 namespace {
 constexpr int kCenter = 120;
-}
+
+// Dots sit on whole pixels so a slow drift steps cleanly instead of shimmering.
+float snap(float v) { return std::floor(v); }
+}  // namespace
 
 float frand() { return static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX); }
 
-lv_obj_t* make_dot(lv_obj_t* parent, int size) {
-    lv_obj_t* o = lv_obj_create(parent);
-    lv_obj_remove_style_all(o);
-    lv_obj_set_size(o, size, size);
-    lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-    lv_obj_set_clickable(o, false);
-    lv_obj_set_hidden(o, true);
-    return o;
+void DotLayer::build(lv_obj_t* parent) {
+    obj_ = lv_obj_create(parent);
+    lv_obj_remove_style_all(obj_);
+    lv_obj_set_size(obj_, lv_obj_get_width(parent), lv_obj_get_height(parent));
+    lv_obj_set_clickable(obj_, false);
+    lv_obj_add_event_cb(obj_, draw_cb, LV_EVENT_DRAW_MAIN, this);
 }
 
-void Fireworks::build(lv_obj_t* parent) {
-    for (auto& p : p_) p.obj = make_dot(parent, 4);
+px::Rect DotLayer::bounds() const {
+    px::Rect b{0, 0, -1, -1};
+    bool any = false;
+    for (const Dot& d : dots_) {
+        const float reach = std::max(d.r, d.glow_opa > 0 ? d.glow_none : 0.0f) + 1.0f;
+        const px::Rect r{static_cast<int>(std::floor(d.x - reach)), static_cast<int>(std::floor(d.y - reach)),
+                         static_cast<int>(std::ceil(d.x + reach)), static_cast<int>(std::ceil(d.y + reach))};
+        if (!any) b = r;
+        b = {std::min(b.x1, r.x1), std::min(b.y1, r.y1), std::max(b.x2, r.x2), std::max(b.y2, r.y2)};
+        any = true;
+    }
+    return b;
 }
+
+void DotLayer::commit() {
+    const px::Rect now = bounds();
+    if (last_.x1 <= last_.x2) {
+        const lv_area_t a = px::to_lv(last_);
+        lv_obj_invalidate_area(obj_, &a);
+    }
+    if (now.x1 <= now.x2) {
+        const lv_area_t a = px::to_lv(now);
+        lv_obj_invalidate_area(obj_, &a);
+    }
+    last_ = now;
+}
+
+void DotLayer::draw_cb(lv_event_t* e) {
+    auto* self = static_cast<DotLayer*>(lv_event_get_user_data(e));
+    px::Target t;
+    if (self->dots_.empty() || !px::target_for(lv_event_get_layer(e), &t)) return;
+    for (const Dot& d : self->dots_) {
+        if (d.glow_opa > 0) px::glow(t, d.x, d.y, d.glow_full, d.glow_none, d.glow_rgb, d.glow_opa);
+        px::disc(t, d.x, d.y, d.r, d.rgb, d.opa);
+    }
+}
+
+void Fireworks::build(lv_obj_t* parent) { layer_.build(parent); }
 
 void Fireworks::tick(const FaceModel& m, float dt) {
     if (m.state == FaceState::Done && m.state_age_s < 20.0f) {
@@ -43,11 +81,11 @@ void Fireworks::tick(const FaceModel& m, float dt) {
                 p.vx = std::cos(a) * v;
                 p.vy = std::sin(a) * v;
                 p.life = 1.0f;
-                lv_obj_set_style_bg_color(p.obj, c, 0);
-                lv_obj_set_hidden(p.obj, false);
+                p.rgb = lv_color_to_u32(c) & 0xFFFFFF;
             }
         }
     }
+    layer_.clear();
     for (auto& p : p_) {
         if (p.life <= 0.0f) continue;
         p.life -= dt * 0.8f;
@@ -57,22 +95,14 @@ void Fireworks::tick(const FaceModel& m, float dt) {
         p.y += p.vy * dt;
         if (p.life <= 0.0f || m.state != FaceState::Done) {
             p.life = 0.0f;
-            lv_obj_set_hidden(p.obj, true);
             continue;
         }
-        lv_obj_set_pos(p.obj, static_cast<int>(p.x) - 2, static_cast<int>(p.y) - 2);
-        lv_obj_set_style_bg_opa(p.obj, static_cast<lv_opa_t>(255.0f * p.life), 0);
+        layer_.add({snap(p.x), snap(p.y), 2.0f, p.rgb, static_cast<int>(255.0f * p.life)});
     }
+    layer_.commit();
 }
 
-void Fireflies::build(lv_obj_t* parent) {
-    for (auto& f : p_) {
-        f.obj = make_dot(parent, 6);
-        lv_obj_set_style_bg_color(f.obj, lv_color_hex(0xDCFF8C), 0);
-        lv_obj_set_style_shadow_width(f.obj, 12, 0);
-        lv_obj_set_style_shadow_color(f.obj, lv_color_hex(0xB8FF5A), 0);
-    }
-}
+void Fireflies::build(lv_obj_t* parent) { layer_.build(parent); }
 
 void Fireflies::tick(const FaceModel& m, float dt) {
     const bool on = m.state == FaceState::Idle;
@@ -85,22 +115,25 @@ void Fireflies::tick(const FaceModel& m, float dt) {
         }
         seeded_ = true;
     }
-    for (auto& f : p_) {
-        if (!on) {
-            lv_obj_set_hidden(f.obj, true);
-            continue;
+    layer_.clear();
+    if (on) {
+        for (auto& f : p_) {
+            f.a += f.speed * dt * 0.5f;
+            f.r += std::sin(m.now_s * f.speed + f.phase) * dt * 5.0f;
+            f.r = std::fmax(10.0f, std::fmin(100.0f, f.r));
+            const float x = kCenter + std::cos(f.a) * f.r;
+            const float y = kCenter + std::sin(f.a * 1.3f) * f.r * 0.8f;
+            const float glow = 0.35f + 0.65f * std::fmax(0.0f, std::sin(m.now_s * 1.6f + f.phase));
+            DotLayer::Dot d{snap(x), snap(y), 3.0f, 0xDCFF8C, static_cast<int>(255.0f * glow)};
+            // The falloff of LVGL's 12 px box shadow around a 6 px dot.
+            d.glow_opa = static_cast<int>(160.0f * glow);
+            d.glow_rgb = 0xB8FF5A;
+            d.glow_full = -3.5f;
+            d.glow_none = 7.4f;
+            layer_.add(d);
         }
-        f.a += f.speed * dt * 0.5f;
-        f.r += std::sin(m.now_s * f.speed + f.phase) * dt * 5.0f;
-        f.r = std::fmax(10.0f, std::fmin(100.0f, f.r));
-        const float x = kCenter + std::cos(f.a) * f.r;
-        const float y = kCenter + std::sin(f.a * 1.3f) * f.r * 0.8f;
-        const float glow = 0.35f + 0.65f * std::fmax(0.0f, std::sin(m.now_s * 1.6f + f.phase));
-        lv_obj_set_hidden(f.obj, false);
-        lv_obj_set_pos(f.obj, static_cast<int>(x) - 3, static_cast<int>(y) - 3);
-        lv_obj_set_style_bg_opa(f.obj, static_cast<lv_opa_t>(255.0f * glow), 0);
-        lv_obj_set_style_shadow_opa(f.obj, static_cast<lv_opa_t>(160.0f * glow), 0);
     }
+    layer_.commit();
 }
 
 }  // namespace knomi::fx
