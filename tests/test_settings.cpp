@@ -24,6 +24,7 @@ TEST("defaults are valid and round-trip through JSON unchanged") {
     s.brightness = 40;
     s.saver = "starfield";
     s.done_hold_min = 30;
+    s.tz = "EST5EDT,M3.2.0,M11.1.0";
     Settings out;
     CHECK(apply_json(out, to_json(s).c_str(), &err));
     CHECK(out == s);
@@ -64,6 +65,8 @@ TEST("a bad value fails and leaves the settings untouched") {
     CHECK(!apply_json(s, "{\"colors\":\"Has Space\"}", &err));
     CHECK(!apply_json(s, "{\"saver\":\"\"}", &err));
     CHECK(!apply_json(s, "{\"mr_host\":\"ok\",\"face\":7}", &err));
+    CHECK(!apply_json(s, "{\"tz\":\"\"}", &err));
+    CHECK(!apply_json(s, "{\"tz\":\"EST 5\"}", &err));
     CHECK(!apply_json(s, "[1,2]", &err));
     CHECK(!apply_json(s, "not json", &err));
     CHECK(s == before);

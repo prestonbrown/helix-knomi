@@ -99,6 +99,13 @@ void color_bars() {
 
 float display_fps() { return g_fps; }
 
+void display_set_brightness(int percent) {
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, static_cast<uint32_t>(percent * 1023 / 100));
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
 lv_display_t* display_init() {
     DISPLAY_TRY(backlight_init());
 

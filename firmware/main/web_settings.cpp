@@ -85,13 +85,17 @@ const char kSettingsBody[] = R"HTML(<h1>helix-knomi settings</h1>
 <datalist id=sl><option>rotate</datalist>
 <label for=hold>Keep the finished-print display for (minutes)</label>
 <input id=hold type=number min=1 max=720>
+<label for=tz>Time zone (POSIX TZ)</label><input id=tz list=tzl autocapitalize=off>
+<datalist id=tzl><option>UTC0<option>EST5EDT,M3.2.0,M11.1.0<option>CST6CDT,M3.2.0,M11.1.0
+<option>MST7MDT,M3.2.0,M11.1.0<option>PST8PDT,M3.2.0,M11.1.0<option>GMT0BST,M3.5.0/1,M10.5.0
+<option>CET-1CEST,M3.5.0,M10.5.0/3<option>AEST-10AEDT,M10.1.0,M4.1.0/3</datalist>
 <button onclick=save()>Save</button><div id=smsg class=msg></div>
 <script>
 function fill(s){host.value=s.mr_host;port.value=s.mr_port;face.value=s.face;colors.value=s.colors;
-bright.value=s.brightness;bv.textContent=s.brightness;saver.value=s.saver;hold.value=s.done_hold_min}
+bright.value=s.brightness;bv.textContent=s.brightness;saver.value=s.saver;hold.value=s.done_hold_min;tz.value=s.tz}
 function save(){say('smsg','Saving...');api('/api/settings',{mr_host:host.value,mr_port:+port.value,
 face:face.value,colors:colors.value,brightness:+bright.value,saver:saver.value,
-done_hold_min:+hold.value}).then(s=>{if(s.error)say('smsg',s.error,1);else{fill(s);say('smsg','Saved.')}})
+done_hold_min:+hold.value,tz:tz.value}).then(s=>{if(s.error)say('smsg',s.error,1);else{fill(s);say('smsg','Saved.')}})
 .catch(e=>say('smsg','Failed: '+e,1))}
 api('/api/settings').then(fill);discover();
 </script></body></html>

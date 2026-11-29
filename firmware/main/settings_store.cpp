@@ -40,6 +40,7 @@ Settings settings_load() {
         nvs_get_u8(h, "bright", &s.brightness);
         get_str(h, "saver", &s.saver);
         nvs_get_u16(h, "done_hold", &s.done_hold_min);
+        get_str(h, "tz", &s.tz);
         nvs_close(h);
     }
     const std::string bad = validate(s);
@@ -64,7 +65,8 @@ bool settings_save(const Settings& in) {
                     nvs_set_str(h, "colors", s.colors.c_str()) == ESP_OK &&
                     nvs_set_u8(h, "bright", s.brightness) == ESP_OK &&
                     nvs_set_str(h, "saver", s.saver.c_str()) == ESP_OK &&
-                    nvs_set_u16(h, "done_hold", s.done_hold_min) == ESP_OK && nvs_commit(h) == ESP_OK;
+                    nvs_set_u16(h, "done_hold", s.done_hold_min) == ESP_OK &&
+                    nvs_set_str(h, "tz", s.tz.c_str()) == ESP_OK && nvs_commit(h) == ESP_OK;
     nvs_close(h);
     if (!ok) {
         ESP_LOGE(kTag, "saving settings failed");

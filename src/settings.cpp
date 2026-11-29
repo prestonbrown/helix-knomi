@@ -13,7 +13,8 @@ const size_t kFaceCount = sizeof kFaces / sizeof kFaces[0];
 
 bool Settings::operator==(const Settings& o) const {
     return mr_host == o.mr_host && mr_port == o.mr_port && face == o.face && colors == o.colors &&
-           brightness == o.brightness && saver == o.saver && done_hold_min == o.done_hold_min;
+           brightness == o.brightness && saver == o.saver && done_hold_min == o.done_hold_min &&
+           tz == o.tz;
 }
 
 namespace {
@@ -83,6 +84,9 @@ std::string validate(Settings& s) {
     if (!known) return "face is not one of the built-in faces";
     if (!identifier_ok(s.colors)) return "colors must be a lowercase name (letters, digits, '-', '_')";
     if (!identifier_ok(s.saver)) return "saver must be a lowercase name (letters, digits, '-', '_')";
+    if (s.tz.empty() || s.tz.size() > kMaxTzLen) return "tz must be a POSIX TZ string of 1 to 63 characters";
+    for (char c : s.tz)
+        if (c <= ' ' || c > '~') return "tz must be a POSIX TZ string without spaces";
 
     if (s.brightness < kMinBrightness) s.brightness = kMinBrightness;
     if (s.brightness > 100) s.brightness = 100;
@@ -100,6 +104,7 @@ std::string to_json(const Settings& s) {
     cJSON_AddNumberToObject(o.get(), "brightness", s.brightness);
     cJSON_AddStringToObject(o.get(), "saver", s.saver.c_str());
     cJSON_AddNumberToObject(o.get(), "done_hold_min", s.done_hold_min);
+    cJSON_AddStringToObject(o.get(), "tz", s.tz.c_str());
     char* text = cJSON_PrintUnformatted(o.get());
     std::string out = text ? text : "{}";
     cJSON_free(text);
@@ -123,7 +128,8 @@ bool apply_json(Settings& s, const char* json, std::string* err) {
         !read_str(root.get(), "face", &next.face, err) || !read_str(root.get(), "colors", &next.colors, err) ||
         !read_int(root.get(), "brightness", -1e6, 1e6, &bright, err) ||
         !read_str(root.get(), "saver", &next.saver, err) ||
-        !read_int(root.get(), "done_hold_min", -1e6, 1e6, &hold, err))
+        !read_int(root.get(), "done_hold_min", -1e6, 1e6, &hold, err) ||
+        !read_str(root.get(), "tz", &next.tz, err))
         return false;
     next.mr_port = static_cast<uint16_t>(port);
     next.brightness = static_cast<uint8_t>(bright < 0 ? 0 : (bright > 255 ? 255 : bright));

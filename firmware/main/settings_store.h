@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Settings in NVS namespace "knomi": mr_host, mr_port, face, colors, bright, saver,
-// done_hold. The WiFi keys ssid and pass live in the same namespace and are not touched.
+// done_hold, tz. The WiFi keys ssid and pass live in the same namespace and are not touched.
 #pragma once
 
 #include "settings.h"

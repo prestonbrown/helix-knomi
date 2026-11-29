@@ -11,6 +11,9 @@ namespace knomi::hw {
 // Returns nullptr (and logs why) when any step fails.
 lv_display_t* display_init();
 
+// Backlight level in percent (0..100).
+void display_set_brightness(int percent);
+
 // Completed full-frame flushes per second over the last second.
 float display_fps();
 

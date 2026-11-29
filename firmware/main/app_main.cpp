@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Probe build: proves the image boots from BTT's bootloader, drives the panel, joins WiFi
-// and can replace itself over the air. It runs the simulator's tour on the real screen,
-// with the address and frame rate along the bottom, and reports over serial and /status.
+// helix-knomi: boots the network and the update page first, then the panel, then shows the
+// printer that settings name. With no printer configured it says so and points at the
+// settings page; the host "demo" plays the simulator's tour instead of live data.
+#include <cstring>
 #include <ctime>
+#include <optional>
 #include <string>
 
-#include "cst816s.h"
 #include "display.h"
 #include "esp_log.h"
+#include "esp_netif_sntp.h"
 #include "esp_ota_ops.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "face.h"
 #include "face_state.h"
@@ -19,33 +22,72 @@
 #include "moonraker/latest_slot.h"
 #include "moonraker_ws.h"
 #include "net.h"
+#include "nvs.h"
 #include "nvs_flash.h"
 #include "scenario.h"
 #include "settings_store.h"
 
-LV_FONT_DECLARE(font_bold_14);
-
 using namespace knomi;
 
 namespace {
+
 constexpr const char* kTag = "app";
+constexpr const char* kNvsNs = "knomi";
+constexpr const char* kPaletteKey = "pal";
+constexpr const char* kDemoHost = "demo";
 
-// Sensor bring-up for integration to switch on: only probes the accelerometer and the touch
-// controller and logs what they report. Both fail soft, so nothing here can stop the boot.
-constexpr bool kProbeSensors = false;
-
-void probe_sensors() {
-    const bool accel = hw::lis2dw12_start();
-    const bool touch = hw::cst816s_init();
-    ESP_LOGI(kTag, "sensors: accelerometer %s, touch %s", accel ? "ok" : "absent",
-             touch ? "ok" : "absent");
+// The last palette HelixScreen published, kept so a reboot while HelixScreen is off still
+// shows its colors.
+std::optional<Palette> load_palette() {
+    nvs_handle_t h;
+    if (nvs_open(kNvsNs, NVS_READONLY, &h) != ESP_OK) return std::nullopt;
+    Palette p;
+    size_t n = sizeof p;
+    const bool ok = nvs_get_blob(h, kPaletteKey, &p, &n) == ESP_OK && n == sizeof p;
+    nvs_close(h);
+    return ok ? std::optional<Palette>(p) : std::nullopt;
 }
+
+void save_palette(const std::optional<Palette>& p) {
+    nvs_handle_t h;
+    if (nvs_open(kNvsNs, NVS_READWRITE, &h) != ESP_OK) return;
+    if (p) nvs_set_blob(h, kPaletteKey, &*p, sizeof *p);
+    else nvs_erase_key(h, kPaletteKey);
+    nvs_commit(h);
+    nvs_close(h);
 }
 
-extern "C" void app_main() {
-    const esp_partition_t* run = esp_ota_get_running_partition();
-    ESP_LOGI(kTag, "helix-knomi probe starting from %s", run ? run->label : "?");
+bool same_palette(const std::optional<Palette>& a, const std::optional<Palette>& b) {
+    if (a.has_value() != b.has_value()) return false;
+    return !a || std::memcmp(&*a, &*b, sizeof(Palette)) == 0;
+}
 
+// Host, port, face, screensaver and the done hold are fixed at boot; changing any of them
+// restarts the unit. Brightness, colors and the time zone apply live.
+bool needs_restart(const Settings& a, const Settings& b) {
+    return a.mr_host != b.mr_host || a.mr_port != b.mr_port || a.face != b.face || a.saver != b.saver ||
+           a.done_hold_min != b.done_hold_min;
+}
+
+void apply_tz(const std::string& tz) {
+    setenv("TZ", tz.c_str(), 1);
+    tzset();
+}
+
+// Local wall clock once SNTP has set the time.
+void fill_clock(FaceModel& m) {
+    timeval tv;
+    gettimeofday(&tv, nullptr);
+    if (tv.tv_sec < 1700000000) return;  // not synced yet
+    tm local;
+    localtime_r(&tv.tv_sec, &local);
+    char b[8];
+    strftime(b, sizeof b, "%H:%M", &local);
+    m.clock_text = b;
+    m.clock_s = local.tm_hour * 3600.0f + local.tm_min * 60.0f + local.tm_sec + tv.tv_usec / 1e6f;
+}
+
+void init_nvs() {
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_LOGW(kTag, "NVS unreadable (%s); erasing it", esp_err_to_name(err));
@@ -53,95 +95,116 @@ extern "C" void app_main() {
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
+}
 
-#ifdef KNOMI_SELF_OTA_TEST
-    // Bootloader proof without a network: from app0, copy this image into the other slot
-    // through the OTA API, select it and restart. Booting from app1 shows the bootloader
-    // honors otadata written by this IDF.
-    if (run && run->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0) {
-        const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
-        esp_ota_handle_t h;
-        static uint8_t buf[4096];
-        ESP_ERROR_CHECK(esp_ota_begin(next, OTA_SIZE_UNKNOWN, &h));
-        for (size_t off = 0; off < run->size; off += sizeof buf) {
-            ESP_ERROR_CHECK(esp_partition_read(run, off, buf, sizeof buf));
-            ESP_ERROR_CHECK(esp_ota_write(h, buf, sizeof buf));
-        }
-        ESP_ERROR_CHECK(esp_ota_end(h));
-        ESP_ERROR_CHECK(esp_ota_set_boot_partition(next));
-        ESP_LOGI(kTag, "self-OTA test: copied into %s, restarting", next->label);
-        vTaskDelay(pdMS_TO_TICKS(200));
-        esp_restart();
-    }
-    ESP_LOGI(kTag, "self-OTA test: running from %s", run ? run->label : "?");
-#endif
+}  // namespace
+
+extern "C" void app_main() {
+    const esp_partition_t* run = esp_ota_get_running_partition();
+    ESP_LOGI(kTag, "helix-knomi starting from %s", run ? run->label : "?");
+    init_nvs();
+
+    Settings applied = hw::settings_load();
+    ESP_LOGI(kTag, "settings: %s", to_json(applied).c_str());
+    apply_tz(applied.tz);
 
     // Network before anything that could fail on this board: the update page must come up
     // even if the panel code is wrong.
-    const Settings stored = hw::settings_load();
-    ESP_LOGI(kTag, "settings: %s", to_json(stored).c_str());
     hw::net_start();
+    esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    esp_netif_sntp_init(&sntp);
+
     if (!hw::display_init()) {
         ESP_LOGE(kTag, "no display; staying up for the update page");
         for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
     }
+    hw::display_set_brightness(applied.brightness);
 
-    if (kProbeSensors) probe_sensors();
+    const bool accel = hw::lis2dw12_start();
+    ESP_LOGI(kTag, "accelerometer %s", accel ? "running" : "absent");
 
-    auto face = make_comet_face();
+    auto face = applied.face == "slosh" ? make_slosh_face() : make_comet_face();
+    face->set_screensaver(applied.saver);
     face->build(lv_screen_active());
 
-    lv_obj_t* info = lv_label_create(lv_layer_top());
-    lv_obj_set_style_text_font(info, &font_bold_14, 0);
-    lv_obj_set_style_text_color(info, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_set_style_bg_color(info, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_opa(info, 170, 0);
-    lv_obj_set_style_pad_hor(info, 6, 0);
-    lv_obj_align(info, LV_ALIGN_BOTTOM_MID, 0, -12);
-
     FaceStateConfig cfg;
-    cfg.done_hold_s = 5.0f;
+    cfg.done_hold_s = applied.done_hold_min * 60.0f;
     FaceStateMachine machine(cfg);
 
-#ifdef KNOMI_MOONRAKER_HOST
-    // Live data instead of the tour. The callbacks run on the websocket task, so they only
-    // drop the value into a slot; this loop takes it.
-    static LatestSlot<PrinterSnapshot> live;
-    static hw::MoonrakerWs mr(
-        KNOMI_MOONRAKER_HOST, 7125, [](const PrinterSnapshot& s) { live.set(s); },
-        [](const std::optional<Palette>&) {});
-    mr.start();
+    const bool demo = applied.mr_host == kDemoHost;
+    const bool live = !demo && !applied.mr_host.empty();
+
+    // Callbacks run on the websocket task; they only drop values into slots this loop takes.
+    static LatestSlot<PrinterSnapshot> snap_slot;
+    static LatestSlot<std::optional<Palette>> palette_slot;
+    static hw::MoonrakerWs* mr = nullptr;
+    if (live) {
+        mr = new hw::MoonrakerWs(
+            applied.mr_host, applied.mr_port, [](const PrinterSnapshot& s) { snap_slot.set(s); },
+            [](const std::optional<Palette>& p) { palette_slot.set(p); });
+        mr->start();
+    }
+
+    std::optional<Palette> helix_palette = load_palette();
     PrinterSnapshot latest;
-#endif
+    latest.host = applied.mr_host.empty() ? "Set a printer at /settings" : applied.mr_host;
 
     const int64_t start = esp_timer_get_time();
-    int64_t last = start, last_log = start;
+    int64_t last = start, last_log = start, last_settings = start;
     for (;;) {
         const int64_t now_us = esp_timer_get_time();
         const float t = (now_us - start) / 1e6f;
         const float dt = (now_us - last) / 1e6f;
         last = now_us;
 
+        if (now_us - last_settings > 1000000) {
+            last_settings = now_us;
+            const Settings cur = hw::settings_current();
+            if (needs_restart(cur, applied)) {
+                ESP_LOGI(kTag, "a boot-time setting changed; restarting");
+                vTaskDelay(pdMS_TO_TICKS(300));
+                esp_restart();
+            }
+            if (cur.brightness != applied.brightness) hw::display_set_brightness(cur.brightness);
+            if (cur.tz != applied.tz) apply_tz(cur.tz);
+            applied.brightness = cur.brightness;
+            applied.tz = cur.tz;
+            applied.colors = cur.colors;
+        }
+
         FaceModel m;
         m.now_s = t;
-#ifdef KNOMI_MOONRAKER_HOST
-        live.take(latest);
-        m.snap = latest;
-#else
-        m.snap = sim::tour(t);
-#endif
+        if (demo) {
+            m.snap = sim::tour(t);
+        } else {
+            if (live) {
+                snap_slot.take(latest);
+                if (latest.host.empty()) latest.host = applied.mr_host;
+            }
+            m.snap = latest;
+        }
+
+        std::optional<Palette> incoming;
+        if (palette_slot.take(incoming) && !same_palette(incoming, helix_palette)) {
+            helix_palette = incoming;
+            save_palette(helix_palette);
+            ESP_LOGI(kTag, "HelixScreen palette %s", helix_palette ? "received" : "cleared");
+        }
+        if (applied.colors == "helixscreen" && helix_palette) m.palette = *helix_palette;
+
+        fill_clock(m);
         m.state = machine.update(m.snap, t);
         m.state_age_s = t - machine.state_since_s();
+
+        hw::AccelReading a;
+        if (accel && hw::lis2dw12_latest(&a)) face->accel(a.horizontal_g, a.vertical_g);
         face->tick(m, dt);
 
-        char line[64];
-        snprintf(line, sizeof line, "%s  %.0f fps", hw::net_status().c_str(), hw::display_fps());
-        lv_label_set_text(info, line);
-
         const uint32_t wait = lv_timer_handler();
-        if (now_us - last_log > 5000000) {
+        if (now_us - last_log > 10000000) {
             last_log = now_us;
-            ESP_LOGI(kTag, "state %s, %s", to_string(m.state), line);
+            ESP_LOGI(kTag, "state %s, %s, %.0f fps", to_string(m.state), hw::net_status().c_str(),
+                     hw::display_fps());
         }
         vTaskDelay(pdMS_TO_TICKS(wait < 5 ? 5 : (wait > 30 ? 30 : wait)));
     }
