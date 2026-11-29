@@ -2,10 +2,12 @@
 //
 // Starfield: stars stream out of the center and streak toward the rim. A star is a depth
 // z in (0, 1] and a bearing; its screen radius is kFocal / z, so it accelerates as it nears.
-// One object draws every streak, so the cost is one line per star.
+// One object draws every streak straight into the frame, so the cost is one short line
+// per star.
 #include <cmath>
 
 #include "../effects.h"
+#include "../layer_pixels.h"
 #include "../screensaver.h"
 
 namespace knomi {
@@ -57,9 +59,8 @@ private:
     }
 
     void draw(lv_layer_t* layer) {
-        lv_draw_line_dsc_t d;
-        lv_draw_line_dsc_init(&d);
-        d.round_start = d.round_end = 1;
+        px::Target t;
+        if (!px::target_for(layer, &t)) return;
         const uint32_t cool = mix_rgb(0xFFFFFF, palette_.secondary, 0.35f);
         for (const Star& s : stars_) {
             const float r = kFocal / s.z;
@@ -67,13 +68,11 @@ private:
             // The streak is the distance the star travelled over the last ~100 ms.
             const float r0 = kFocal / (s.z + 0.03f * s.speed);
             const float closeness = 1.0f - s.z;
-            d.width = r > 90.0f ? 3 : (r > 50.0f ? 2 : 1);
-            d.opa = static_cast<lv_opa_t>(70.0f + 185.0f * std::fmin(1.0f, closeness * 1.6f));
-            d.color = lv_color_hex(closeness > 0.7f ? 0xFFFFFF : cool);
+            const float width = r > 90.0f ? 3.0f : (r > 50.0f ? 2.0f : 1.0f);
+            const int opa = static_cast<int>(70.0f + 185.0f * std::fmin(1.0f, closeness * 1.6f));
+            const uint32_t color = closeness > 0.7f ? 0xFFFFFF : cool;
             const float c = std::cos(s.angle), sn = std::sin(s.angle);
-            d.p1 = {static_cast<lv_value_precise_t>(kCenter + c * r0), static_cast<lv_value_precise_t>(kCenter + sn * r0)};
-            d.p2 = {static_cast<lv_value_precise_t>(kCenter + c * r), static_cast<lv_value_precise_t>(kCenter + sn * r)};
-            lv_draw_line(layer, &d);
+            px::line(t, kCenter + c * r0, kCenter + sn * r0, kCenter + c * r, kCenter + sn * r, width, color, opa);
         }
     }
 

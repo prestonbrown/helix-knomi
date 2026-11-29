@@ -37,6 +37,7 @@ constexpr int kMaxRecvTimeouts = 3;  // each is recv_wait_timeout (30 s)
 std::mutex g_mu;
 std::string g_status = "connecting";
 std::string g_ap_name;
+std::string g_report;
 int g_sta_failures = 0;
 bool g_ap_mode = false;
 bool g_safe_mode = false;
@@ -170,10 +171,11 @@ esp_err_t get_status(httpd_req_t* r) {
     const esp_app_desc_t* app = esp_app_get_description();
     const esp_partition_t* run = esp_ota_get_running_partition();
     char body[512];
-    std::string net;
+    std::string net, report;
     {
         std::lock_guard<std::mutex> l(g_mu);
         net = g_status;
+        report = g_report;
     }
     snprintf(body, sizeof body,
              "firmware   %s %s\nbuilt      %s %s\npartition  %s (%s)\nnetwork    %s\nuptime     %llds\n"
@@ -184,7 +186,9 @@ esp_err_t get_status(httpd_req_t* r) {
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
     httpd_resp_set_type(r, "text/plain");
-    const esp_err_t e = httpd_resp_send(r, body, HTTPD_RESP_USE_STRLEN);
+    httpd_resp_send_chunk(r, body, HTTPD_RESP_USE_STRLEN);
+    if (!report.empty()) httpd_resp_send_chunk(r, report.c_str(), report.size());
+    const esp_err_t e = httpd_resp_send_chunk(r, nullptr, 0);
     if (e == ESP_OK) boot_guard_note_page_served();
     return e;
 }
@@ -326,6 +330,11 @@ void start_http() {
 std::string net_status() {
     std::lock_guard<std::mutex> l(g_mu);
     return g_status;
+}
+
+void net_set_report(const std::string& text) {
+    std::lock_guard<std::mutex> l(g_mu);
+    g_report = text;
 }
 
 bool net_ap_mode() { return g_ap_mode; }

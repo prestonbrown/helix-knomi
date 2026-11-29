@@ -10,6 +10,7 @@
 
 #include "boot_guard.h"
 #include "display.h"
+#include "draw_profile.h"
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
 #include "esp_ota_ops.h"
@@ -116,6 +117,50 @@ void init_nvs() {
     }
 }
 
+constexpr int64_t kFramePeriodUs = 16000;  // the loop's pace: up to ~60 frames a second
+constexpr uint32_t kUiStack = 16384;
+constexpr UBaseType_t kUiPriority = 5;
+
+// Frame profile, one bucket per state, shown at the end of /status.
+constexpr int kStates = static_cast<int>(FaceState::Idle) + 1;
+
+struct Bucket {
+    int64_t wall_us = 0, tick_us = 0, sleep_us = 0;
+    uint64_t loops = 0;
+    hw::FrameTotals frames;
+};
+Bucket g_buckets[kStates];
+
+void add_frames(hw::FrameTotals& into, const hw::FrameTotals& now, const hw::FrameTotals& before) {
+    into.frames += now.frames - before.frames;
+    into.refr_us += now.refr_us - before.refr_us;
+    into.wait_us += now.wait_us - before.wait_us;
+    into.flush_us += now.flush_us - before.flush_us;
+    into.px += now.px - before.px;
+}
+
+std::string profile_report(const char* face) {
+    std::string out = "\nface  state       fps  frame_ms render  wait flush  kpx/f tick_ms sleep_ms\n";
+    for (int st = 0; st < kStates; st++) {
+        const Bucket& b = g_buckets[st];
+        if (b.wall_us < 500000) continue;
+        const double n = b.frames.frames ? static_cast<double>(b.frames.frames) : 1.0;
+        const double loops = b.loops ? static_cast<double>(b.loops) : 1.0;
+        const double refr = b.frames.refr_us / n / 1000.0, wait = b.frames.wait_us / n / 1000.0;
+        const double flush = b.frames.flush_us / n / 1000.0;
+        char line[160];
+        snprintf(line, sizeof line, "%-5s %-10s %5.1f %8.1f %6.1f %5.1f %5.1f %6.1f %7.1f %8.1f\n", face,
+                 to_string(static_cast<FaceState>(st)), b.frames.frames * 1e6 / static_cast<double>(b.wall_us), refr,
+                 refr - wait - flush, wait, flush, b.frames.px / n / 1000.0, b.tick_us / loops / 1000.0,
+                 b.sleep_us / loops / 1000.0);
+        out += line;
+        out += "   " + hw::draw_profile_top(st, b.frames.frames, 7) + "\n";
+    }
+    return out;
+}
+
+void ui_main(void* arg);
+
 }  // namespace
 
 extern "C" void app_main() {
@@ -137,13 +182,23 @@ extern "C" void app_main() {
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     esp_netif_sntp_init(&sntp);
 
-    // The task watchdog (CONFIG_ESP_TASK_WDT_TIMEOUT_S) resets a startup or main loop that
-    // stops making progress, which the boot guard then counts.
+    // LVGL and the faces run on core 1, away from WiFi and the HTTP server on core 0.
+    static Settings boot_settings;
+    boot_settings = applied;
+    xTaskCreatePinnedToCore(ui_main, "ui", kUiStack, &boot_settings, kUiPriority, nullptr, 1);
+}
+
+namespace {
+
+void ui_main(void* arg) {
+    Settings& applied = *static_cast<Settings*>(arg);
+    // The task watchdog (CONFIG_ESP_TASK_WDT_TIMEOUT_S) resets a startup or loop in this task
+    // that stops making progress, which the boot guard then counts.
     esp_task_wdt_add(nullptr);
     if (!hw::display_init()) {
         ESP_LOGE(kTag, "no display; staying up for the update page");
         esp_task_wdt_delete(nullptr);
-        for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
+        vTaskDelete(nullptr);
     }
     hw::display_set_brightness(applied.brightness);
 
@@ -153,6 +208,8 @@ extern "C" void app_main() {
     auto face = applied.face == "slosh" ? make_slosh_face() : make_comet_face();
     face->set_screensaver(applied.saver);
     face->build(lv_screen_active());
+    hw::draw_profile_attach(lv_screen_active());
+    const char* face_name = applied.face == "slosh" ? "slosh" : "comet";
 
     FaceStateConfig cfg;
     cfg.done_hold_s = applied.done_hold_min * 60.0f;
@@ -177,7 +234,7 @@ extern "C" void app_main() {
     latest.host = applied.mr_host.empty() ? "Set a printer at /settings" : applied.mr_host;
 
     const int64_t start = esp_timer_get_time();
-    int64_t last = start, last_log = start, last_settings = start;
+    int64_t last = start, last_log = start, last_settings = start, last_report = start;
     for (;;) {
         const int64_t now_us = esp_timer_get_time();
         const float t = (now_us - start) / 1e6f;
@@ -226,17 +283,38 @@ extern "C" void app_main() {
         fill_clock(m);
         m.state = machine.update(m.snap, t);
         m.state_age_s = t - machine.state_since_s();
+        hw::draw_profile_bucket(static_cast<int>(m.state));
+        const hw::FrameTotals frames_before = hw::display_totals();
 
         hw::AccelReading a;
         if (accel && hw::lis2dw12_latest(&a)) face->accel(a.horizontal_g, a.vertical_g);
         face->tick(m, dt);
 
-        const uint32_t wait = lv_timer_handler();
+        const int64_t ticked = esp_timer_get_time();
+        lv_timer_handler();
         if (now_us - last_log > 10000000) {
             last_log = now_us;
             ESP_LOGI(kTag, "state %s, %s, %.0f fps", to_string(m.state), hw::net_status().c_str(),
                      hw::display_fps());
         }
-        vTaskDelay(pdMS_TO_TICKS(wait < 5 ? 5 : (wait > 30 ? 30 : wait)));
+        if (now_us - last_report > 1000000) {
+            last_report = now_us;
+            hw::net_set_report(profile_report(face_name));
+        }
+        // The faces animate every frame, so pace the loop to the frame period rather than to
+        // LVGL's next timer. One tick at least, so lower-priority tasks on this core still run.
+        const int64_t handled = esp_timer_get_time();
+        const int64_t left_us = kFramePeriodUs - (handled - now_us);
+        vTaskDelay(left_us > 1000 ? pdMS_TO_TICKS(left_us / 1000) : 1);
+        const int64_t slept = esp_timer_get_time();
+
+        Bucket& b = g_buckets[static_cast<int>(m.state)];
+        b.loops++;
+        b.wall_us += slept - now_us;
+        b.tick_us += ticked - now_us;
+        b.sleep_us += slept - handled;
+        add_frames(b.frames, hw::display_totals(), frames_before);
     }
 }
+
+}  // namespace

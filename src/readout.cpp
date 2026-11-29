@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdio>
 
+#include "widget_set.h"
+
 LV_FONT_DECLARE(font_big_84);
 LV_FONT_DECLARE(font_bold_18);
 LV_FONT_DECLARE(font_bold_14);
@@ -47,8 +49,8 @@ const lv_point_precise_t kCrossA[] = {{94, 76}, {146, 128}};
 const lv_point_precise_t kCrossB[] = {{146, 76}, {94, 128}};
 
 void set_text_color(lv_obj_t* l, uint32_t rgb, lv_opa_t opa) {
-    lv_obj_set_style_text_color(l, lv_color_hex(rgb), 0);
-    lv_obj_set_style_text_opa(l, opa, 0);
+    ui::set_text_color(l, rgb);
+    ui::set_text_opa(l, opa);
 }
 
 }  // namespace
@@ -71,11 +73,6 @@ void Readout::build(lv_obj_t* parent) {
         lv_obj_set_width(l, 170);
         lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     }
-    // The circle is narrow this low; long messages scroll instead of being cut off.
-    for (lv_obj_t* l : {sub1_, sub2_}) {
-        lv_obj_set_width(l, 170);
-        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    }
     check_ = make_line(parent, kCheck, 3, 14);
     cross_a_ = make_line(parent, kCrossA, 2, 14);
     cross_b_ = make_line(parent, kCrossB, 2, 14);
@@ -85,17 +82,21 @@ void Readout::build(lv_obj_t* parent) {
 
 void Readout::show_glyph(int which, uint32_t color, lv_opa_t opa) {
     lv_obj_t* all[] = {check_, cross_a_, cross_b_, pause_a_, pause_b_};
-    for (lv_obj_t* o : all) lv_obj_set_hidden(o, true);
     auto line = [&](lv_obj_t* o) {
         lv_obj_set_hidden(o, false);
-        lv_obj_set_style_line_color(o, lv_color_hex(color), 0);
-        lv_obj_set_style_line_opa(o, opa, 0);
+        ui::set_line_color(o, color);
+        ui::set_line_opa(o, opa);
     };
     auto bar = [&](lv_obj_t* o) {
         lv_obj_set_hidden(o, false);
-        lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
-        lv_obj_set_style_bg_opa(o, opa, 0);
+        ui::set_bg_color(o, color);
+        ui::set_bg_opa(o, opa);
     };
+    for (lv_obj_t* o : all) {
+        const bool shown = (which == 1 && o == check_) || (which == 2 && (o == cross_a_ || o == cross_b_)) ||
+                           (which == 3 && (o == pause_a_ || o == pause_b_));
+        if (!shown) lv_obj_set_hidden(o, true);
+    }
     if (which == 1) line(check_);
     if (which == 2) { line(cross_a_); line(cross_b_); }
     if (which == 3) { bar(pause_a_); bar(pause_b_); }
@@ -163,15 +164,15 @@ void Readout::update(const FaceModel& m, bool show_clock) {
             break;
     }
 
-    lv_label_set_text(top_, top);
-    lv_label_set_text(big_, big);
-    lv_label_set_text(sub1_, sub1);
-    lv_label_set_text(sub2_, sub2);
+    ui::set_text(top_, top);
+    ui::set_text(big_, big);
+    ui::set_text(sub1_, sub1);
+    ui::set_text(sub2_, sub2);
     set_text_color(top_, text, 200);
     set_text_color(big_, text, m.state == FaceState::Idle ? 220 : LV_OPA_COVER);
     set_text_color(sub1_, text, glyph ? LV_OPA_COVER : 200);
     set_text_color(sub2_, text, 150);
-    lv_obj_set_style_text_font(sub1_, glyph ? &font_bold_18 : &font_bold_14, 0);
+    ui::set_text_font(sub1_, glyph ? &font_bold_18 : &font_bold_14);
     show_glyph(glyph, text, glyph_opa);
 }
 
