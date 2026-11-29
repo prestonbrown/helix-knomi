@@ -44,7 +44,8 @@ border:1px solid #394650;background:#1b232a;color:inherit}
 input[type=range]{padding:0}button{background:#1fbf8f;color:#04110c;border:0;margin-top:1em;font-weight:600}
 button.alt{background:#2b3842;color:inherit}a{color:#7fd8c0}.row{display:flex;gap:.6em}
 .row>*{flex:1}.row>.port{flex:0 0 6em}.msg{min-height:1.4em;margin:.6em 0;color:#9fb0ba}
-.err{color:#ff7a7a}.pick{padding:.5em;border:1px solid #394650;border-radius:6px;margin:.3em 0;cursor:pointer}
+.err{color:#ff7a7a}.chk{display:flex;align-items:center;gap:.5em;margin:.2em 0 .6em;color:#9fb0ba}
+.chk input{width:auto;margin:0}.pick{padding:.5em;border:1px solid #394650;border-radius:6px;margin:.3em 0;cursor:pointer}
 .pick small{color:#9fb0ba;display:block}.hide{display:none}
 .bar{height:.6em;background:#1b232a;border-radius:4px;overflow:hidden;margin:.6em 0}
 .bar>div{height:100%;width:0;background:#1fbf8f;transition:width .3s}
@@ -132,7 +133,8 @@ api('/api/settings').then(fill);discover();uref();
 const char kSetupBody[] = R"HTML(<h1>helix-knomi setup</h1>
 <div id=s1><h2>1. WiFi</h2><div id=wmsg class=msg>Scanning...</div><div id=nets></div>
 <label for=ssid>Network name</label><input id=ssid autocapitalize=off>
-<label for=pass>Password</label><input id=pass type=password>
+<label for=pass>Password</label><input id=pass type=password autocapitalize=off autocomplete=off>
+<label class=chk><input type=checkbox onclick="pass.type=this.checked?'text':'password'">Show password</label>
 <button onclick=join()>Connect</button></div>
 <div id=s2 class=hide><h2>2. Printer</h2><div id=dmsg class=msg></div><div id=list></div>
 <button class=alt onclick=discover()>Search again</button>

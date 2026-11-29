@@ -178,7 +178,8 @@ h1{font-size:1.3em;margin:.2em 0 .5em}h2{font-size:1.05em;margin:1.4em 0 .4em;co
 input,button{font:inherit;box-sizing:border-box;width:100%;padding:.6em;border-radius:6px;
 border:1px solid #394650;background:#1b232a;color:inherit;margin:.3em 0}
 button{background:#1fbf8f;color:#04110c;border:0;font-weight:600}button.alt{background:#2b3842;color:inherit}
-.msg{color:#9fb0ba;min-height:1.3em;margin:.3em 0}details{margin:1em 0}summary{cursor:pointer;color:#9fb0ba}
+.msg{color:#9fb0ba;min-height:1.3em;margin:.3em 0}
+.chk{display:flex;align-items:center;gap:.5em;margin:.2em 0 .5em;color:#9fb0ba}.chk input{width:auto;margin:0}details{margin:1em 0}summary{cursor:pointer;color:#9fb0ba}
 pre{white-space:pre-wrap;font-size:.72em;background:#0b0f12;padding:.6em;border-radius:6px;overflow:auto}
 </style></head><body>
 <h1>helix-knomi</h1>
@@ -188,7 +189,8 @@ pre{white-space:pre-wrap;font-size:.72em;background:#0b0f12;padding:.6em;border-
 <input type=file id=f accept=.bin><button onclick=up()>Install this file</button><div id=p class=msg></div>
 <button class=alt onclick="fetch('/api/restart',{method:'POST'}).then(()=>p.textContent='Restarting.')">Restart</button></div>
 <details><summary>Change WiFi</summary><div class=card><form method=post action=/wifi>
-<input name=ssid placeholder="Network name" autocapitalize=off><input name=pass type=password placeholder=Password>
+<input name=ssid placeholder="Network name" autocapitalize=off><input name=pass id=wp type=password placeholder=Password autocapitalize=off>
+<label class=chk><input type=checkbox onclick="wp.type=this.checked?'text':'password'">Show password</label>
 <button>Save and restart</button></form></div></details>
 <details><summary>Diagnostics</summary><pre id=s></pre></details>
 <script>
