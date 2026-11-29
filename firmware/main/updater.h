@@ -42,4 +42,29 @@ void updater_set_printer_busy(bool busy);
 // True when a check found a newer version than the one running; a face can show a dot.
 bool updater_update_available();
 
+// What the main loop last set: true while printing or paused.
+bool updater_printer_busy();
+
+// One firmware write at a time, whether a release download or an upload from the update
+// page. Use OtaLock rather than these two directly.
+bool updater_ota_try_lock();
+void updater_ota_unlock();
+
+// Holds the firmware-write lock for a scope. keep() leaves it held for good, once an image
+// is selected and a restart is coming.
+class OtaLock {
+public:
+    OtaLock() : held_(updater_ota_try_lock()) {}
+    ~OtaLock() {
+        if (held_) updater_ota_unlock();
+    }
+    OtaLock(const OtaLock&) = delete;
+    OtaLock& operator=(const OtaLock&) = delete;
+    explicit operator bool() const { return held_; }
+    void keep() { held_ = false; }
+
+private:
+    bool held_;
+};
+
 }  // namespace knomi::hw

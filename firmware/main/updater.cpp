@@ -46,6 +46,9 @@ Manifest g_manifest;
 bool g_have_manifest = false;
 std::atomic<bool> g_printer_busy{false};
 std::atomic<bool> g_available{false};
+// Held while one path writes the spare slot; never released once an image is selected,
+// because the slot it wrote is then the next boot's.
+std::atomic<bool> g_ota_busy{false};
 TaskHandle_t g_task = nullptr;
 
 bool running_locked() {
@@ -180,6 +183,8 @@ void do_install() {
     if (!target) return fail("no spare firmware slot");
     if (m.asset.size > target->size) return fail("the update does not fit the firmware slot");
     if (g_printer_busy) return fail("the printer is printing; try again when it is done");
+    OtaLock lock;
+    if (!lock) return fail("an upload from the update page is in progress");
 
     set_state("downloading");
     ESP_LOGI(kTag, "installing %s (%u bytes) into %s", m.version.c_str(), static_cast<unsigned>(m.asset.size),
@@ -233,8 +238,8 @@ void do_install() {
     // The printer may have started a job during the download.
     if (g_printer_busy) return fail("the printer started a job; try again when it is done");
     set_state("installing", 100);
-    boot_guard_arm();
-    if (esp_ota_set_boot_partition(target) != ESP_OK) return fail("could not select the new image");
+    if (!boot_guard_select(target)) return fail("could not select the new image");
+    lock.keep();
     ESP_LOGI(kTag, "installed %s; restarting", m.version.c_str());
     net_restart_soon();
 }
@@ -259,7 +264,9 @@ void worker(void*) {
         }
         pending = 0;
         const int64_t wait_us = next_check - esp_timer_get_time();
-        const TickType_t ticks = wait_us <= 0 ? 0 : pdMS_TO_TICKS(wait_us / 1000);
+        // pdMS_TO_TICKS multiplies in 32 bits and wraps for hours; divide instead.
+        const TickType_t ticks =
+            wait_us <= 0 ? 0 : static_cast<TickType_t>(wait_us / 1000 / portTICK_PERIOD_MS);
         if (xTaskNotifyWait(0, UINT32_MAX, &pending, ticks) != pdTRUE) pending = kReqCheck;
     }
 }
@@ -312,6 +319,15 @@ std::string updater_request_install() {
 }
 
 void updater_set_printer_busy(bool busy) { g_printer_busy = busy; }
+
+bool updater_printer_busy() { return g_printer_busy; }
+
+bool updater_ota_try_lock() {
+    bool expected = false;
+    return g_ota_busy.compare_exchange_strong(expected, true);
+}
+
+void updater_ota_unlock() { g_ota_busy = false; }
 
 bool updater_update_available() { return g_available; }
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "json_guard.h"
 #include "web_settings.h"
 
 #include <algorithm>
@@ -149,11 +150,12 @@ window.nets=a}).catch(()=>say('wmsg','Scan failed. Type the name below.',1))}
 function join(){if(!ssid.value)return say('wmsg','Enter the network name.',1);
 say('wmsg','Connecting...');api('/api/wifi/join',{ssid:ssid.value,pass:pass.value}).then(r=>{
 if(r.error)return say('wmsg',r.error,1);
-if(r.restarting)return say('wmsg','Saved. The unit is restarting; reconnect your phone to your WiFi and open http://helix-knomi.local');
+if(r.restarting)return say('wmsg','Saved. The unit is restarting; reconnect your phone to your WiFi and open http://'+window.apname+'.local');
 poll(0)})}
 function poll(n){api('/api/wifi/state').then(s=>{
 if(s.join=='ok'){say('wmsg','Connected ('+s.ip+').');$('s2').className='';discover();return}
 if(s.join=='failed'||n>25)return say('wmsg','Could not connect. Check the name and password.',1);
+setTimeout(()=>poll(n+1),1000)}).catch(()=>{if(n>25)return say('wmsg','Lost the unit. Rejoin its access point and reload.',1);
 setTimeout(()=>poll(n+1),1000)})}
 function finish(){say('fmsg','Saving...');api('/api/settings',{mr_host:host.value,mr_port:+port.value})
 .then(s=>{if(s.error)return say('fmsg',s.error,1);return api('/api/restart',{}).then(()=>say('fmsg',
@@ -205,8 +207,7 @@ bool read_body(httpd_req_t* r, std::string* out) {
     out->assign(r->content_len, '\0');
     size_t got = 0;
     while (got < r->content_len) {
-        const int n = httpd_req_recv(r, &(*out)[got], r->content_len - got);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        const int n = net_recv(r, &(*out)[got], r->content_len - got);
         if (n <= 0) return false;
         got += static_cast<size_t>(n);
     }
@@ -386,7 +387,7 @@ esp_err_t get_api_wifi_scan(httpd_req_t* r) {
 esp_err_t post_api_wifi_join(httpd_req_t* r) {
     std::string body;
     if (!read_body(r, &body)) return send_error(r, "request body missing or too large");
-    Json j(cJSON_Parse(body.c_str()));
+    Json j(json_depth_ok(body.c_str(), body.size()) ? cJSON_Parse(body.c_str()) : nullptr);
     const cJSON* ssid = j ? cJSON_GetObjectItemCaseSensitive(j.get(), "ssid") : nullptr;
     const cJSON* pass = j ? cJSON_GetObjectItemCaseSensitive(j.get(), "pass") : nullptr;
     if (!cJSON_IsString(ssid) || !ssid->valuestring[0] || strlen(ssid->valuestring) > 32)

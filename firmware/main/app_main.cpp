@@ -15,6 +15,7 @@
 #include "esp_netif_sntp.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "face.h"
 #include "face_state.h"
@@ -93,7 +94,11 @@ void fill_clock(FaceModel& m) {
 void init_nvs() {
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_LOGW(kTag, "NVS unreadable (%s); erasing it", esp_err_to_name(err));
+        // An NVS that fails to initialize cannot be read, so nothing in it can be kept: the
+        // boot guard's state, the WiFi credentials and the settings all go.
+        ESP_LOGE(kTag, "NVS unreadable (%s); ERASING IT. Boot guard state, WiFi credentials and settings "
+                       "are lost; the unit will open its setup access point.",
+                 esp_err_to_name(err));
         ESP_ERROR_CHECK(nvs_flash_erase());
         err = nvs_flash_init();
     }
@@ -163,6 +168,13 @@ extern "C" void app_main() {
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     esp_netif_sntp_init(&sntp);
 
+    if (hw::boot_guard_safe_mode()) {
+        // Several crash boots in a row: keep only the network and the update page, which
+        // are already up, and leave the display and Moonraker code alone.
+        ESP_LOGE(kTag, "safe mode; install an update or restart from the web page to leave it");
+        for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+
     // LVGL and the faces run on core 1, away from WiFi and the HTTP server on core 0.
     static Settings boot_settings;
     boot_settings = applied;
@@ -212,27 +224,24 @@ void ui_main(void* arg) {
 
     const int64_t start = esp_timer_get_time();
     int64_t last = start, last_log = start, last_settings = start, last_report = start;
-    bool confirmed = false;
+    // The task watchdog (CONFIG_ESP_TASK_WDT_TIMEOUT_S) resets a loop that stops coming
+    // round, which the boot guard then counts.
+    esp_task_wdt_add(nullptr);
     for (;;) {
         const int64_t now_us = esp_timer_get_time();
         const float t = (now_us - start) / 1e6f;
         const float dt = (now_us - last) / 1e6f;
         last = now_us;
 
-        // Sixty seconds of drawing frames is a healthy image; confirm it so the A/B guard
-        // stops counting crashes against it.
-        if (!confirmed && t > 60.0f) {
-            hw::boot_guard_confirm();
-            confirmed = true;
-        }
+        esp_task_wdt_reset();
+        hw::boot_guard_tick(mr && mr->connected());
 
         if (now_us - last_settings > 1000000) {
             last_settings = now_us;
             const Settings cur = hw::settings_current();
             if (needs_restart(cur, applied)) {
                 ESP_LOGI(kTag, "a boot-time setting changed; restarting");
-                vTaskDelay(pdMS_TO_TICKS(300));
-                esp_restart();
+                hw::boot_guard_restart(300);
             }
             if (cur.brightness != applied.brightness) hw::display_set_brightness(cur.brightness);
             if (cur.tz != applied.tz) apply_tz(cur.tz);

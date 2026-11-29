@@ -43,7 +43,7 @@ private:
     bool open_client();
     void close_client();
     void handle_data(const char* data, int len, int payload_len, int offset);
-    void flush_outgoing_locked();
+    void flush_outgoing();
     void publish(const mr::Changes& c, const PrinterSnapshot& snap, const std::optional<Palette>& pal);
 
     const std::string host_;

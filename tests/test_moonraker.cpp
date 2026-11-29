@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 
@@ -33,11 +34,9 @@ Changes respond(Session& s, int id, const char* name) {
 bool contains(const std::string& hay, const char* needle) { return hay.find(needle) != std::string::npos; }
 
 // The id the session gave the (only) queued request that mentions `method`.
-int id_for(const std::vector<std::string>& out, const char* method) {
+int id_for(const std::vector<Outgoing>& out, const char* method) {
     for (const auto& r : out) {
-        if (!contains(r, method)) continue;
-        const size_t at = r.rfind("\"id\":");
-        return std::atoi(r.c_str() + at + 5);
+        if (contains(r.text, method)) return r.id;
     }
     return -1;
 }
@@ -45,7 +44,7 @@ int id_for(const std::vector<std::string>& out, const char* method) {
 bool near(float a, float b) { return std::fabs(a - b) < 0.001f; }
 
 // A session past connect, with Klippy ready and the idle fixture applied.
-Session ready_session(std::vector<std::string>* sent = nullptr) {
+Session ready_session(std::vector<Outgoing>* sent = nullptr) {
     Session s;
     s.on_connected();
     auto out = s.take_outgoing();
@@ -62,14 +61,16 @@ TEST("connect identifies, asks server.info and reads the theme") {
     Session s;
     s.on_connected();
     const auto out = s.take_outgoing();
-    CHECK(out.size() == 3);
-    CHECK(contains(out[0], "\"method\":\"server.connection.identify\""));
-    CHECK(contains(out[0], "\"client_name\":\"helix-knomi\""));
-    CHECK(contains(out[0], "\"type\":\"display\""));
-    CHECK(contains(out[1], "\"method\":\"server.info\""));
-    CHECK(contains(out[2], "\"method\":\"server.database.get_item\""));
-    CHECK(contains(out[2], "\"namespace\":\"helixscreen\""));
-    CHECK(contains(out[2], "\"key\":\"theme\""));
+    CHECK(out.size() == 5);
+    CHECK(contains(out[0].text, "\"method\":\"server.connection.identify\""));
+    CHECK(contains(out[0].text, "\"client_name\":\"helix-knomi\""));
+    CHECK(contains(out[0].text, "\"type\":\"display\""));
+    CHECK(contains(out[1].text, "\"method\":\"server.info\""));
+    CHECK(contains(out[2].text, "\"method\":\"server.database.get_item\""));
+    CHECK(contains(out[2].text, "\"namespace\":\"helixscreen\""));
+    CHECK(contains(out[2].text, "\"key\":\"theme\""));
+    CHECK(contains(out[3].text, "\"namespace\":\"mainsail\""));
+    CHECK(contains(out[4].text, "\"namespace\":\"fluidd\""));
     CHECK(s.take_outgoing().empty());
     CHECK(s.snapshot().klippy == KlippyState::Disconnected);
 }
@@ -82,13 +83,14 @@ TEST("server.info with Klippy ready queues the full subscription") {
     CHECK(c.snapshot);
     CHECK(s.snapshot().klippy == KlippyState::Ready);
     const auto out = s.take_outgoing();
-    CHECK(out.size() == 1);
-    CHECK(contains(out[0], "\"method\":\"printer.objects.subscribe\""));
+    CHECK(out.size() == 2);
+    CHECK(contains(out[0].text, "\"method\":\"printer.objects.subscribe\""));
+    CHECK(contains(out[1].text, "\"method\":\"printer.info\""));
     for (const char* obj : {"\"print_stats\":[\"state\",\"filename\",\"print_duration\",\"message\",\"info\"]",
                             "\"display_status\":[\"progress\"]", "\"virtual_sdcard\":[\"progress\",\"is_active\"]",
                             "\"extruder\":[\"temperature\",\"target\"]", "\"heater_bed\":[\"temperature\",\"target\"]",
                             "\"webhooks\":[\"state\",\"state_message\"]"}) {
-        CHECK(contains(out[0], obj));
+        CHECK(contains(out[0].text, obj));
     }
 }
 
@@ -126,8 +128,8 @@ TEST("a printing update fills job, temperatures and layers, and asks for metadat
     CHECK(near(p.print_duration_s, 312.5f));
     const auto out = s.take_outgoing();
     CHECK(out.size() == 1);
-    CHECK(contains(out[0], "\"method\":\"server.files.metadata\""));
-    CHECK(contains(out[0], "2020_Stealth_Profile_Cover_ABS_1h39m.gcode"));
+    CHECK(contains(out[0].text, "\"method\":\"server.files.metadata\""));
+    CHECK(contains(out[0].text, "2020_Stealth_Profile_Cover_ABS_1h39m.gcode"));
 }
 
 TEST("metadata supplies the slicer estimate") {
@@ -218,9 +220,94 @@ TEST("klippy ready notification resubscribes and rereads the theme") {
     CHECK(c.snapshot);
     CHECK(s.snapshot().klippy == KlippyState::Ready);
     const auto out = s.take_outgoing();
-    CHECK(out.size() == 2);
+    CHECK(out.size() == 3);
     CHECK(id_for(out, "printer.objects.subscribe") > 0);
+    CHECK(id_for(out, "printer.info") > 0);
     CHECK(id_for(out, "server.database.get_item") > 0);
+}
+
+namespace {
+
+// server_info.json with Klippy in another state.
+std::string server_info_in(const char* state) {
+    std::string body = fixture("server_info.json");
+    const size_t at = body.find("\"klippy_state\": \"ready\"");
+    body.replace(at, std::strlen("\"klippy_state\": \"ready\""), std::string("\"klippy_state\": \"") + state + "\"");
+    return body;
+}
+
+Changes respond_text(Session& s, int id, std::string body) {
+    const size_t brace = body.find('{');
+    body.insert(brace + 1, "\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + ",");
+    return feed(s, body);
+}
+
+}  // namespace
+
+TEST("server.info with Klippy shut down or in error still subscribes, for its message") {
+    for (const char* state : {"shutdown", "error"}) {
+        Session s;
+        s.on_connected();
+        respond_text(s, id_for(s.take_outgoing(), "server.info"), server_info_in(state));
+        CHECK(id_for(s.take_outgoing(), "printer.objects.subscribe") > 0);
+    }
+}
+
+TEST("a request the transport could not send is no longer awaited") {
+    Session s;
+    s.on_connected();
+    const auto out = s.take_outgoing();
+    CHECK(s.pending_count() == out.size());
+    s.send_failed(id_for(out, "server.info"));
+    CHECK(s.pending_count() == out.size() - 1);
+    // A late answer to the dropped request changes nothing.
+    const Changes c = respond(s, id_for(out, "server.info"), "server_info.json");
+    CHECK(!c.snapshot);
+    CHECK(s.take_outgoing().empty());
+}
+
+namespace {
+
+int name_id(const std::vector<Outgoing>& out, const char* ns) {
+    for (const auto& r : out)
+        if (contains(r.text, "get_item") && contains(r.text, ns)) return r.id;
+    return -1;
+}
+
+}  // namespace
+
+TEST("the printer is named by Mainsail, then Fluidd, then Klipper's hostname") {
+    Session s;
+    s.on_connected();
+    const auto first = s.take_outgoing();
+    respond(s, id_for(first, "server.info"), "server_info.json");
+    const auto more = s.take_outgoing();
+    Changes c = respond_text(s, id_for(more, "printer.info"), "{\"result\":{\"state\":\"ready\",\"hostname\":\"voron\"}}");
+    CHECK(c.snapshot);
+    CHECK(s.snapshot().printer_name == "voron");
+    c = respond_text(s, name_id(first, "fluidd"), "{\"result\":{\"namespace\":\"fluidd\",\"value\":\"Fluidd V2\"}}");
+    CHECK(c.snapshot);
+    CHECK(s.snapshot().printer_name == "Fluidd V2");
+    respond_text(s, name_id(first, "mainsail"), "{\"result\":{\"namespace\":\"mainsail\",\"value\":\"Voron 2.4\"}}");
+    CHECK(s.snapshot().printer_name == "Voron 2.4");
+}
+
+TEST("an unnamed UI falls back, and a transient error keeps the name") {
+    Session s;
+    s.on_connected();
+    const auto first = s.take_outgoing();
+    respond_text(s, name_id(first, "mainsail"), "{\"result\":{\"namespace\":\"mainsail\",\"value\":\"Voron 2.4\"}}");
+    CHECK(s.snapshot().printer_name == "Voron 2.4");
+    s.on_connected();
+    const auto again = s.take_outgoing();
+    respond_text(s, name_id(again, "mainsail"), "{\"error\":{\"code\":500,\"message\":\"busy\"}}");
+    CHECK(s.snapshot().printer_name == "Voron 2.4");
+    respond_text(s, name_id(again, "fluidd"), "{\"result\":{\"namespace\":\"fluidd\",\"value\":\"Fluidd V2\"}}");
+    s.on_connected();
+    const auto third = s.take_outgoing();
+    const Changes c = respond_text(s, name_id(third, "mainsail"), "{\"error\":{\"code\":404,\"message\":\"Key not found\"}}");
+    CHECK(c.snapshot);
+    CHECK(s.snapshot().printer_name == "Fluidd V2");
 }
 
 TEST("klippy disconnected notification marks the printer disconnected") {

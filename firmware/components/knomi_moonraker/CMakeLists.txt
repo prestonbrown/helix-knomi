@@ -3,4 +3,4 @@
 set(ROOT ${CMAKE_CURRENT_LIST_DIR}/../../..)
 idf_component_register(SRCS ${ROOT}/src/moonraker/protocol.cpp
                        INCLUDE_DIRS ${ROOT}/src
-                       REQUIRES knomi_ui json)
+                       REQUIRES knomi_ui knomi_settings json)

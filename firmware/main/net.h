@@ -3,6 +3,8 @@
 
 #include <string>
 
+#include "esp_http_server.h"
+
 namespace knomi::hw {
 
 // Joins WiFi with the credentials esp_wifi already has in NVS, or ours; without either,
@@ -22,6 +24,10 @@ std::string net_join_state();
 std::string net_sta_ip();
 
 void net_restart_soon();
+
+// httpd_req_recv that rides out up to three receive timeouts in a row, then gives up so a
+// stalled client cannot hold the one server task. Returns what httpd_req_recv returned.
+int net_recv(httpd_req_t* r, char* buf, size_t len);
 
 // "192.168.1.246", "AP helix-knomi-90a1 (192.168.4.1)", or "connecting".
 std::string net_status();

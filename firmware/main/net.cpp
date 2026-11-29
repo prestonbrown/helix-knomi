@@ -22,6 +22,7 @@
 #include "freertos/task.h"
 #include "mdns.h"
 #include "nvs.h"
+#include "updater.h"
 #include "web_settings.h"
 
 namespace knomi::hw {
@@ -31,6 +32,7 @@ namespace {
 constexpr const char* kTag = "net";
 constexpr const char* kNvsNs = "knomi";
 constexpr int kStaAttempts = 8;
+constexpr int kMaxRecvTimeouts = 3;  // each is recv_wait_timeout (30 s)
 
 std::mutex g_mu;
 std::string g_status = "connecting";
@@ -48,15 +50,39 @@ void set_status(const std::string& s) {
 }
 
 void start_ap();
+void restart_soon();
+
+// The unit had WiFi credentials when it fell back to the setup access point, so it keeps
+// trying them: a router that boots slower than the KNOMI must not strand it in AP mode.
+constexpr int64_t kFallbackRetryUs = 45 * 1000 * 1000;
+bool g_had_creds = false;
+esp_timer_handle_t g_retry_timer = nullptr;
+
+void schedule_station_retry() {
+    if (!g_had_creds) return;
+    if (!g_retry_timer) {
+        esp_timer_create_args_t args = {};
+        args.callback = [](void*) { esp_wifi_connect(); };
+        args.name = "sta_retry";
+        if (esp_timer_create(&args, &g_retry_timer) != ESP_OK) return;
+    }
+    esp_timer_stop(g_retry_timer);
+    esp_timer_start_once(g_retry_timer, kFallbackRetryUs);
+}
 
 void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         if (g_ap_mode) {
+            // net_join() disconnects an attempt still in flight before starting the next;
+            // that leave is not the new attempt failing.
+            const auto* dis = static_cast<wifi_event_sta_disconnected_t*>(data);
+            if (dis && dis->reason == WIFI_REASON_ASSOC_LEAVE) return;
             std::lock_guard<std::mutex> l(g_mu);
             g_sta_ip.clear();
             if (g_join == "joining") g_join = "failed";
+            if (g_join == "idle") schedule_station_retry();
             return;
         }
         if (++g_sta_failures >= kStaAttempts) {
@@ -71,10 +97,18 @@ void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
         char ip[20];
         snprintf(ip, sizeof ip, IPSTR, IP2STR(&ev->ip_info.ip));
         g_sta_failures = 0;
+        bool setup_idle;
         {
             std::lock_guard<std::mutex> l(g_mu);
             g_sta_ip = ip;
             if (g_join == "joining") g_join = "ok";
+            setup_idle = g_join == "idle";
+        }
+        if (g_ap_mode && g_had_creds && setup_idle) {
+            // The network came back while the setup access point was up: restart into
+            // plain station mode rather than tearing the access point down by hand.
+            ESP_LOGI(kTag, "station rejoined; leaving the setup access point");
+            restart_soon();
         }
         set_status(ip);
         ESP_LOGI(kTag, "got ip %s", ip);
@@ -93,6 +127,7 @@ void start_ap() {
     esp_wifi_set_config(WIFI_IF_AP, &ap);
     set_status("AP " + g_ap_name + " (192.168.4.1)");
     captive_dns_start();
+    schedule_station_retry();
     ESP_LOGI(kTag, "access point %s up", g_ap_name.c_str());
 }
 
@@ -141,7 +176,7 @@ esp_err_t get_status(httpd_req_t* r) {
     snprintf(body, sizeof body,
              "firmware   %s %s\nbuilt      %s %s\npartition  %s (%s)\nnetwork    %s\nuptime     %llds\n"
              "fps        %.1f\nheap       %u internal, %u psram\n",
-             app->project_name, app->version, app->date, app->time, run ? run->label : "?", boot_guard_state(),
+             app->project_name, app->version, app->date, app->time, run ? run->label : "?", boot_guard_state().c_str(),
              net.c_str(),
              esp_timer_get_time() / 1000000, display_fps(),
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
@@ -153,42 +188,60 @@ esp_err_t get_status(httpd_req_t* r) {
 }
 
 void restart_soon() {
-    xTaskCreate([](void*) {
-        vTaskDelay(pdMS_TO_TICKS(800));
-        esp_restart();
-    }, "restart", 2048, nullptr, 5, nullptr);
+    xTaskCreate([](void*) { boot_guard_restart(800); }, "restart", 3072, nullptr, 5, nullptr);
 }
 
 }  // namespace
 
 void net_restart_soon() { restart_soon(); }
 
+int net_recv(httpd_req_t* r, char* buf, size_t len) {
+    for (int timeouts = 0;;) {
+        const int n = httpd_req_recv(r, buf, len);
+        if (n != HTTPD_SOCK_ERR_TIMEOUT) return n;
+        if (++timeouts >= kMaxRecvTimeouts) {
+            ESP_LOGW(kTag, "client stalled for %d receive timeouts; dropping the request", timeouts);
+            return n;
+        }
+    }
+}
+
 namespace {
+
+esp_err_t send_status(httpd_req_t* r, const char* status, const char* text) {
+    httpd_resp_set_status(r, status);
+    httpd_resp_set_type(r, "text/plain");
+    return httpd_resp_sendstr(r, text);
+}
 
 // Raw body: the page's fetch() and `curl --data-binary @fw.bin http://ip/update`.
 esp_err_t post_update(httpd_req_t* r) {
     const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
     if (!target) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "no OTA slot");
-    ESP_LOGI(kTag, "update: %d bytes into %s", r->content_len, target->label);
+    if (r->content_len == 0) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "empty upload");
+    if (r->content_len > target->size) return send_status(r, "413 Payload Too Large", "the image does not fit the firmware slot");
+    if (updater_printer_busy()) return send_status(r, "409 Conflict", "the printer is printing; try again when it is done");
+    OtaLock lock;
+    if (!lock) return send_status(r, "409 Conflict", "another update is in progress");
+    ESP_LOGI(kTag, "update: %u bytes into %s", static_cast<unsigned>(r->content_len), target->label);
     esp_ota_handle_t ota;
-    if (esp_ota_begin(target, OTA_SIZE_UNKNOWN, &ota) != ESP_OK)
+    if (esp_ota_begin(target, r->content_len, &ota) != ESP_OK)
         return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "ota begin failed");
     static char buf[4096];
-    int left = r->content_len;
+    size_t left = r->content_len;
     while (left > 0) {
-        const int n = httpd_req_recv(r, buf, left < static_cast<int>(sizeof buf) ? left : sizeof buf);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        const int n = net_recv(r, buf, left < sizeof buf ? left : sizeof buf);
         if (n <= 0 || esp_ota_write(ota, buf, n) != ESP_OK) {
             esp_ota_abort(ota);
             return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "upload failed");
         }
-        left -= n;
+        left -= static_cast<size_t>(n);
     }
     if (esp_ota_end(ota) != ESP_OK)
         return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "image failed verification");
-    boot_guard_arm();
-    if (esp_ota_set_boot_partition(target) != ESP_OK)
+    if (!boot_guard_select(target))
         return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "could not select the new image");
+    lock.keep();
     httpd_resp_sendstr(r, "Installed. Restarting.");
     restart_soon();
     return ESP_OK;
@@ -238,6 +291,11 @@ void start_http() {
     cfg.stack_size = 8192;
     cfg.max_uri_handlers = 24;
     cfg.lru_purge_enable = true;
+    // A client reaching the server is the boot guard's evidence that this image's network works.
+    cfg.open_fn = [](httpd_handle_t, int) -> esp_err_t {
+        boot_guard_note_traffic();
+        return ESP_OK;
+    };
     httpd_handle_t s = nullptr;
     ESP_ERROR_CHECK(httpd_start(&s, &cfg));
     const httpd_uri_t uris[] = {
@@ -317,6 +375,7 @@ void net_start() {
     const bool ours = load_our_creds(&sta);
     if (!ours) esp_wifi_get_config(WIFI_IF_STA, &sta);
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    g_had_creds = sta.sta.ssid[0] != 0;
     if (sta.sta.ssid[0]) {
         ESP_LOGI(kTag, "joining '%s' (%s credentials)", reinterpret_cast<char*>(sta.sta.ssid), ours ? "our" : "stored");
         esp_wifi_set_config(WIFI_IF_STA, &sta);
