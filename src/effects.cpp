@@ -10,13 +10,23 @@
 namespace knomi::fx {
 
 namespace {
-constexpr int kCenter = 120;
 
 // Dots sit on whole pixels so a slow drift steps cleanly instead of shimmering.
 float snap(float v) { return std::floor(v); }
 }  // namespace
 
 float frand() { return static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX); }
+
+lv_obj_t* make_dot(lv_obj_t* parent, int size) {
+    lv_obj_t* o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_size(o, size, size);
+    lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    lv_obj_set_clickable(o, false);
+    lv_obj_set_hidden(o, true);
+    return o;
+}
 
 void DotLayer::build(lv_obj_t* parent) {
     obj_ = lv_obj_create(parent);
@@ -98,40 +108,6 @@ void Fireworks::tick(const FaceModel& m, float dt) {
             continue;
         }
         layer_.add({snap(p.x), snap(p.y), 2.0f, p.rgb, static_cast<int>(255.0f * p.life)});
-    }
-    layer_.commit();
-}
-
-void Fireflies::build(lv_obj_t* parent) { layer_.build(parent); }
-
-void Fireflies::tick(const FaceModel& m, float dt) {
-    const bool on = m.state == FaceState::Idle;
-    if (on && !seeded_) {
-        for (auto& f : p_) {
-            f.a = frand() * 2.0f * kPi;
-            f.r = 15.0f + frand() * 85.0f;
-            f.speed = 0.15f + frand() * 0.35f;
-            f.phase = frand() * 2.0f * kPi;
-        }
-        seeded_ = true;
-    }
-    layer_.clear();
-    if (on) {
-        for (auto& f : p_) {
-            f.a += f.speed * dt * 0.5f;
-            f.r += std::sin(m.now_s * f.speed + f.phase) * dt * 5.0f;
-            f.r = std::fmax(10.0f, std::fmin(100.0f, f.r));
-            const float x = kCenter + std::cos(f.a) * f.r;
-            const float y = kCenter + std::sin(f.a * 1.3f) * f.r * 0.8f;
-            const float glow = 0.35f + 0.65f * std::fmax(0.0f, std::sin(m.now_s * 1.6f + f.phase));
-            DotLayer::Dot d{snap(x), snap(y), 3.0f, 0xDCFF8C, static_cast<int>(255.0f * glow)};
-            // The falloff of LVGL's 12 px box shadow around a 6 px dot.
-            d.glow_opa = static_cast<int>(160.0f * glow);
-            d.glow_rgb = 0xB8FF5A;
-            d.glow_full = -3.5f;
-            d.glow_none = 7.4f;
-            layer_.add(d);
-        }
     }
     layer_.commit();
 }

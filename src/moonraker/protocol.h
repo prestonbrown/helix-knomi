@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Moonraker's JSON-RPC protocol, with no sockets and no UI. A Session turns incoming
+// websocket text into an incrementally updated PrinterSnapshot and the theme Palette, and
+// queues the requests the transport must send next. The transport owns the connection and
+// the timers; it calls on_connected(), on_disconnected(), handle_message() and
+// request_theme(), and sends whatever take_outgoing() returns.
+#pragma once
+
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "palette.h"
+#include "printer_model.h"
+
+namespace knomi::mr {
+
+struct Changes {
+    bool snapshot = false;
+    bool palette = false;
+};
+
+bool operator==(const Palette& a, const Palette& b);
+bool operator==(const PrinterSnapshot& a, const PrinterSnapshot& b);
+
+// "#RRGGBB" only. Returns false and leaves `out` alone on anything else.
+bool parse_hex_color(const char* text, uint32_t& out);
+
+class Session {
+public:
+    Session();
+
+    // The socket is up: identify, ask for server.info and read the theme. The reply to
+    // server.info queues the subscription once Klippy is ready.
+    void on_connected();
+    // The socket is gone: Klippy reads as Disconnected until the next connect.
+    Changes on_disconnected();
+
+    // One websocket text frame.
+    Changes handle_message(const char* text, size_t len);
+
+    // Queue a read of the helixscreen/theme database entry.
+    void request_theme();
+
+    // Requests to send now, oldest first. Empties the queue.
+    std::vector<std::string> take_outgoing();
+
+    const PrinterSnapshot& snapshot() const { return snap_; }
+    // Empty when HelixScreen has not published a theme (or never will).
+    const std::optional<Palette>& palette() const { return palette_; }
+
+    // What the app shows on the offline face and for the printer's name.
+    void set_host(const std::string& host) { snap_.host = host; }
+
+private:
+    enum class Kind { Identify, ServerInfo, Subscribe, Metadata, Theme };
+    struct Pending {
+        Kind kind;
+        std::string arg;  // Metadata: the file the answer belongs to
+    };
+
+    int send(const char* method, void* params_owned, Kind kind, const std::string& arg = {});
+    void queue_subscribe();
+    void queue_metadata(const std::string& filename);
+    Changes handle_response(int id, const void* root);
+    Changes handle_notification(const std::string& method, const void* params);
+    bool apply_status(const void* status);
+    bool apply_metadata(const void* result, const std::string& file);
+    bool apply_theme(const void* root);
+    void rebuild();
+
+    int next_id_ = 1;
+    std::map<int, Pending> pending_;
+    std::vector<std::string> outgoing_;
+
+    PrinterSnapshot snap_;
+    std::optional<Palette> palette_;
+
+    // Fields the snapshot is derived from; Moonraker sends them separately and in part.
+    std::string filename_;
+    std::string print_message_, webhook_message_;
+    // M73 progress when the slicer sends it, else the file position.
+    float display_progress_ = 0.0f, sdcard_progress_ = 0.0f;
+    int meta_layers_ = 0;
+    int info_total_layer_ = 0;
+};
+
+}  // namespace knomi::mr

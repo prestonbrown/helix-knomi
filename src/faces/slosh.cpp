@@ -3,13 +3,14 @@
 // Slosh: the face is a tank. Fill height is the progress (or the heater's climb while
 // heating), and the surface tilts and waves with the toolhead's acceleration from the
 // KNOMI 2's LIS2DW12. Paused drains the liquid to the warning color, Done fills it, Error
-// empties it behind a red wash, Idle shows the fireflies.
+// empties it behind a red wash, Idle shows the screensaver.
 #include <cmath>
 
 #include "../effects.h"
 #include "../layer_pixels.h"
 #include "../readout.h"
 #include "../widget_set.h"
+#include "../screensaver.h"
 
 namespace knomi {
 
@@ -36,7 +37,8 @@ public:
         lv_obj_remove_style_all(tint_);
         lv_obj_set_size(tint_, kSize, kSize);
 
-        fireflies_.build(screen);
+        saver_ = make_screensaver(saver_name_, saver_rotate_s_);
+        saver_->build(screen);
         fireworks_.build(screen);
 
         rim_ = lv_obj_create(screen);
@@ -73,8 +75,8 @@ public:
         }
 
         fireworks_.tick(m, dt);
-        fireflies_.tick(m, dt);
-        readout_.update(m);
+        saver_->tick(m, dt);
+        readout_.update(m, saver_->shows_clock());
     }
 
 private:
@@ -198,7 +200,7 @@ private:
     uint32_t rim_rgb_ = 0;
     Readout readout_;
     fx::Fireworks fireworks_;
-    fx::Fireflies fireflies_;
+    std::unique_ptr<Screensaver> saver_;
     FaceModel model_;
     uint32_t color_ = 0;
     float hgt_[kCols] = {};

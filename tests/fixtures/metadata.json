@@ -1,0 +1,11 @@
+{
+ "result": {
+  "filename": "2020_Stealth_Profile_Cover_ABS_1h39m.gcode",
+  "size": 2517299,
+  "estimated_time": 5950,
+  "layer_count": 30,
+  "object_height": 6.0,
+  "filament_total": 15987.38,
+  "slicer": "OrcaSlicer"
+ }
+}

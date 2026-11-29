@@ -10,6 +10,19 @@ namespace knomi::hw {
 // firmware update) either way, so a unit can always be updated over the air.
 void net_start();
 
+// True while the setup access point is up.
+bool net_ap_mode();
+std::string net_ap_name();
+
+// Stores WiFi credentials. In station mode this restarts to apply them and returns true.
+// With the access point up it tries them in place, keeping the AP, and returns false;
+// poll net_join_state() ("joining", "ok", "failed") and net_sta_ip().
+bool net_join(const std::string& ssid, const std::string& pass);
+std::string net_join_state();
+std::string net_sta_ip();
+
+void net_restart_soon();
+
 // "192.168.1.246", "AP helix-knomi-90a1 (192.168.4.1)", or "connecting".
 std::string net_status();
 

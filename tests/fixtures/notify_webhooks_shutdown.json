@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","method":"notify_status_update","params":[{"webhooks":{"state":"shutdown","state_message":"Lost communication with MCU 'mcu'"}},523000.0]}

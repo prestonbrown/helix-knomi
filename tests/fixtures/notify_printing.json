@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","method":"notify_status_update","params":[{"print_stats":{"state":"printing","filename":"2020_Stealth_Profile_Cover_ABS_1h39m.gcode","print_duration":312.5,"info":{"total_layer":30,"current_layer":4}},"display_status":{"progress":0.12},"extruder":{"temperature":214.8,"target":215.0},"heater_bed":{"temperature":59.9,"target":60.0}},522900.1]}

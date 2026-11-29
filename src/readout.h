@@ -12,7 +12,8 @@ namespace knomi {
 class Readout {
 public:
     void build(lv_obj_t* parent);
-    void update(const FaceModel& m);
+    // `show_clock` false leaves the Idle clock digits off, for a screensaver that draws its own.
+    void update(const FaceModel& m, bool show_clock = true);
 
 private:
     void show_glyph(int which, uint32_t color, lv_opa_t opa);  // 0 none, 1 check, 2 cross, 3 pause

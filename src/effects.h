@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Particle effects that every face shares: the Done celebration and the Idle fireflies.
-// A face builds them in the layer order it wants and ticks them each frame; each one
-// shows itself only in its own state.
+// The Done celebration that every face shares, and the dot drawing it and the faces use.
+// A face builds it in the layer order it wants and ticks it each frame; it shows itself
+// only in Done.
 #pragma once
 
 #include <vector>
@@ -17,9 +17,13 @@ constexpr float kPi = 3.14159265f;
 float frand();  // 0..1
 
 struct Particle {
+    lv_obj_t* obj = nullptr;  // for particles drawn as widgets
     float x = 0, y = 0, vx = 0, vy = 0, life = 0, phase = 0, speed = 0, r = 0, a = 0;
     uint32_t rgb = 0xFFFFFF;
 };
+
+// A hidden, unclickable filled circle of the given diameter.
+lv_obj_t* make_dot(lv_obj_t* parent, int size);
 
 // One full-screen widget that draws a set of dots, each with an optional glow under it,
 // straight into the frame. A face fills it each tick; only the area the dots covered
@@ -63,19 +67,6 @@ private:
     DotLayer layer_;
     int next_ = 0;
     float timer_ = 0.0f;
-};
-
-// Glowing dots drifting around the face while Idle.
-class Fireflies {
-public:
-    void build(lv_obj_t* parent);
-    void tick(const FaceModel& m, float dt);
-
-private:
-    static constexpr int kCount = 22;
-    Particle p_[kCount];
-    DotLayer layer_;
-    bool seeded_ = false;
 };
 
 }  // namespace knomi::fx

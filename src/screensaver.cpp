@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "screensaver.h"
+
+#include <cstring>
+#include <vector>
+
+namespace knomi {
+
+void Screensaver::build(lv_obj_t* parent) {
+    root_ = lv_obj_create(parent);
+    lv_obj_remove_style_all(root_);
+    lv_obj_set_size(root_, 240, 240);
+    lv_obj_set_clickable(root_, false);
+    lv_obj_set_hidden(root_, true);
+    on_build(root_);
+}
+
+void Screensaver::tick(const FaceModel& m, float dt) {
+    const bool on = active_ && m.state == FaceState::Idle;
+    if (lv_obj_is_hidden(root_) == on) lv_obj_set_hidden(root_, !on);
+    if (on) animate(m, dt);
+}
+
+void Screensaver::set_opacity(lv_opa_t opa) {
+    if (root_) lv_obj_set_style_opa(root_, opa, 0);
+}
+
+namespace {
+
+// Owns every saver, shows one, and after the interval of Idle time fades to the next.
+// Only Idle time counts, so a long print does not use up the interval.
+class RotatingSaver final : public Screensaver {
+public:
+    explicit RotatingSaver(float interval_s) : interval_s_(interval_s) {
+        savers_.push_back(make_fireflies_saver());
+        savers_.push_back(make_starfield_saver());
+        savers_.push_back(make_analog_saver());
+        savers_.push_back(make_orbits_saver());
+    }
+
+    void build(lv_obj_t* parent) override {
+        for (auto& s : savers_) {
+            s->build(parent);
+            s->set_active(false);
+        }
+        savers_[0]->set_active(true);
+    }
+
+    void tick(const FaceModel& m, float dt) override {
+        if (m.state == FaceState::Idle) advance(dt);
+        for (auto& s : savers_) s->tick(m, dt);
+    }
+
+    bool shows_clock() const override {
+        return savers_[fading_ ? next_ : current_]->shows_clock();
+    }
+
+protected:
+    void on_build(lv_obj_t*) override {}
+    void animate(const FaceModel&, float) override {}
+
+private:
+    void advance(float dt) {
+        if (!fading_) {
+            held_s_ += dt;
+            if (held_s_ < interval_s_) return;
+            fading_ = true;
+            fade_s_ = 0.0f;
+            next_ = (current_ + 1) % savers_.size();
+            savers_[next_]->set_opacity(LV_OPA_TRANSP);
+            savers_[next_]->set_active(true);
+        }
+        fade_s_ += dt;
+        const float f = fade_s_ >= kCrossfadeS ? 1.0f : fade_s_ / kCrossfadeS;
+        savers_[current_]->set_opacity(static_cast<lv_opa_t>(255.0f * (1.0f - f)));
+        savers_[next_]->set_opacity(static_cast<lv_opa_t>(255.0f * f));
+        if (f >= 1.0f) {
+            savers_[current_]->set_active(false);
+            savers_[current_]->set_opacity(LV_OPA_COVER);
+            current_ = next_;
+            fading_ = false;
+            held_s_ = 0.0f;
+        }
+    }
+
+    std::vector<std::unique_ptr<Screensaver>> savers_;
+    float interval_s_;
+    float held_s_ = 0.0f, fade_s_ = 0.0f;
+    size_t current_ = 0, next_ = 0;
+    bool fading_ = false;
+};
+
+}  // namespace
+
+bool is_screensaver_name(const std::string& name) {
+    if (name == "rotate") return true;
+    for (const char* n : kSaverNames) if (name == n) return true;
+    return false;
+}
+
+std::unique_ptr<Screensaver> make_screensaver(const std::string& name, float rotate_interval_s) {
+    if (name == "fireflies") return make_fireflies_saver();
+    if (name == "starfield") return make_starfield_saver();
+    if (name == "analog") return make_analog_saver();
+    if (name == "orbits") return make_orbits_saver();
+    return std::make_unique<RotatingSaver>(rotate_interval_s);
+}
+
+}  // namespace knomi

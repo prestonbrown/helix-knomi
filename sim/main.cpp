@@ -7,6 +7,9 @@
 //   knomi-sim --headless --out DIR --seconds 40 # tour frames at 30 fps
 //   knomi-sim --headless --out DIR --still printing --progress 0.47
 //   --face comet|slosh picks the face (comet by default)
+//   --saver NAME picks the Idle screensaver: rotate (default), fireflies, starfield, analog, orbits
+//   --rotate-every S  seconds per screensaver in rotate mode (600 by default)
+//   --frames          with --still, write every frame instead of the last one
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -20,6 +23,7 @@
 #include "face_state.h"
 #include "lvgl.h"
 #include "scenario.h"
+#include "screensaver.h"
 
 using namespace knomi;
 
@@ -62,6 +66,14 @@ void write_ppm(const char* path) {
     std::fclose(f);
 }
 
+// Local seconds since midnight now, so a headless run starts at the wall clock and then
+// follows simulated time.
+float clock_seconds() {
+    const std::time_t now = std::time(nullptr);
+    const std::tm* t = std::localtime(&now);
+    return static_cast<float>(t->tm_hour * 3600 + t->tm_min * 60 + t->tm_sec);
+}
+
 std::string clock_text() {
     const std::time_t now = std::time(nullptr);
     char b[8];
@@ -87,6 +99,8 @@ int main(int argc, char** argv) {
     const char* still_name = arg(argc, argv, "--still", nullptr);
     const float progress = std::strtof(arg(argc, argv, "--progress", "0.47"), nullptr);
     const float fps = 30.0f;
+    const bool all_frames = flag(argc, argv, "--frames");
+    const float clock_start_s = clock_seconds();
 
     lv_init();
     lv_display_t* disp = nullptr;
@@ -108,6 +122,13 @@ int main(int argc, char** argv) {
 
     const char* face_name = arg(argc, argv, "--face", "comet");
     auto face = std::strcmp(face_name, "slosh") ? make_comet_face() : make_slosh_face();
+    const char* saver_name = arg(argc, argv, "--saver", "rotate");
+    if (!is_screensaver_name(saver_name)) {
+        std::fprintf(stderr, "unknown screensaver '%s'\n", saver_name);
+        return 2;
+    }
+    const float rotate_every = std::strtof(arg(argc, argv, "--rotate-every", "600"), nullptr);
+    face->set_screensaver(saver_name, rotate_every);
     face->build(lv_screen_active());
     add_round_mask();
 
@@ -123,7 +144,7 @@ int main(int argc, char** argv) {
     }
 
     const float dt = 1.0f / fps;
-    const int frames = still_name ? static_cast<int>(fps * 4.0f) : static_cast<int>(seconds * fps);
+    const int frames = still_name && !all_frames ? static_cast<int>(fps * 4.0f) : static_cast<int>(seconds * fps);
     auto wall_start = std::chrono::steady_clock::now();
     for (int i = 0; headless ? i < frames : true; i++) {
         const float t = i * dt;
@@ -133,6 +154,7 @@ int main(int argc, char** argv) {
         m.state = machine.update(m.snap, t);
         m.state_age_s = still_name ? frozen_done_age + t : t - machine.state_since_s();
         m.clock_text = clock_text();
+        m.clock_s = std::fmod(clock_start_s + t, 86400.0f);
         face->accel(sim::toolhead_ax(t), 0.0f);
         face->tick(m, dt);
 
@@ -140,9 +162,9 @@ int main(int argc, char** argv) {
         lv_timer_handler();
         if (headless) {
             lv_refr_now(disp);
-            if (!still_name || i == frames - 1) {
+            if (!still_name || all_frames || i == frames - 1) {
                 char path[512];
-                if (still_name) std::snprintf(path, sizeof path, "%s/%s.ppm", out_dir, still_name);
+                if (still_name && !all_frames) std::snprintf(path, sizeof path, "%s/%s.ppm", out_dir, still_name);
                 else std::snprintf(path, sizeof path, "%s/f%05d.ppm", out_dir, i);
                 write_ppm(path);
             }

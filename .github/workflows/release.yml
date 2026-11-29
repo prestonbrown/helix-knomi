@@ -1,0 +1,149 @@
+# Builds the firmware for a v* tag and publishes it where devices check for updates:
+#   <R2_PUBLIC_URL>/knomi/releases/v<version>/helix-knomi-knomi2.bin
+#   <R2_PUBLIC_URL>/knomi/<channel>/manifest.json
+# A prerelease tag (v0.2.0-beta.1) goes to the beta channel only; a plain release goes to
+# stable and beta, so beta users are never left behind a stable release.
+#
+# Repository secrets: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_ACCOUNT_ID.
+# Repository variables (optional): R2_BUCKET_NAME (default helixscreen-releases),
+# R2_PUBLIC_URL (default https://releases.helixscreen.org).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build firmware
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5.5
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Tag must match VERSION
+        id: ver
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          file_version="$(head -n1 VERSION | tr -d '[:space:]')"
+          if [ "$version" != "$file_version" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match VERSION (${file_version})"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Unit tests
+        shell: bash
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DKNOMI_SIM_SDL=OFF
+          make -C build knomi-tests
+          ./build/knomi-tests
+
+      - name: Build firmware
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cd firmware
+          idf.py build
+
+      - name: Stage the image
+        shell: bash
+        run: |
+          mkdir -p release-files
+          cp firmware/build/helix_knomi.bin release-files/helix-knomi-knomi2.bin
+          ls -l release-files
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: release-files/helix-knomi-knomi2.bin
+          if-no-files-found: error
+
+  publish:
+    name: Publish to R2
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      # R2 rejects AWS region names; runners without a default region pick us-west-2.
+      AWS_DEFAULT_REGION: auto
+      R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      R2_BUCKET: ${{ vars.R2_BUCKET_NAME || 'helixscreen-releases' }}
+      R2_PUBLIC_URL: ${{ vars.R2_PUBLIC_URL || 'https://releases.helixscreen.org' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: release-files
+
+      - name: Make the manifests
+        shell: bash
+        run: |
+          if [[ "$VERSION" == *-* ]]; then channels="beta"; else channels="stable beta"; fi
+          echo "CHANNELS=${channels}" >> "$GITHUB_ENV"
+          notes_file="release-files/notes.txt"
+          if [ -f "release-notes/v${VERSION}.md" ]; then
+            cp "release-notes/v${VERSION}.md" "$notes_file"
+          else
+            git log -1 --format=%B "$GITHUB_SHA" > "$notes_file"
+          fi
+          for channel in $channels; do
+            python3 scripts/make-manifest.py --version "$VERSION" --channel "$channel" \
+              --bin release-files/helix-knomi-knomi2.bin --notes-file "$notes_file" \
+              --base-url "$R2_PUBLIC_URL" --out "release-files/manifest-${channel}.json"
+          done
+
+      - name: Upload to R2
+        shell: bash
+        run: |
+          # Retry wrapper for transient R2 errors.
+          s3cp() {
+            local attempt=1 max=4
+            while true; do
+              if aws s3 cp "$@" --endpoint-url "$R2_ENDPOINT"; then return 0; fi
+              if [ "$attempt" -ge "$max" ]; then
+                echo "::error::aws s3 cp failed after ${max} attempts: $*"
+                return 1
+              fi
+              echo "aws s3 cp attempt ${attempt} failed; retrying in $((attempt * 10))s..."
+              sleep $((attempt * 10))
+              attempt=$((attempt + 1))
+            done
+          }
+
+          # The image lands before any manifest names it, so a device never sees a 404.
+          s3cp release-files/helix-knomi-knomi2.bin \
+            "s3://${R2_BUCKET}/knomi/releases/v${VERSION}/helix-knomi-knomi2.bin" \
+            --content-type application/octet-stream
+
+          for channel in $CHANNELS; do
+            s3cp "release-files/manifest-${channel}.json" \
+              "s3://${R2_BUCKET}/knomi/${channel}/manifest.json" \
+              --content-type application/json
+
+            served=""
+            for attempt in 1 2 3 4; do
+              served=$(curl -fsS "${R2_PUBLIC_URL}/knomi/${channel}/manifest.json" | jq -r '.version // empty' || true)
+              [ "$served" = "$VERSION" ] && break
+              echo "  attempt ${attempt}: ${channel} serves '${served:-<none>}', expected '${VERSION}'; retrying in 5s..."
+              sleep 5
+            done
+            if [ "$served" != "$VERSION" ]; then
+              echo "::error::${channel}/manifest.json serves '${served:-<none>}', expected '${VERSION}'"
+              exit 1
+            fi
+          done
+          curl -fsSI "${R2_PUBLIC_URL}/knomi/releases/v${VERSION}/helix-knomi-knomi2.bin" > /dev/null

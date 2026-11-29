@@ -5,6 +5,8 @@
 #include <cstring>
 #include <mutex>
 
+#include "captive_dns.h"
+#include "boot_guard.h"
 #include "display.h"
 #include "esp_app_desc.h"
 #include "esp_event.h"
@@ -20,6 +22,7 @@
 #include "freertos/task.h"
 #include "mdns.h"
 #include "nvs.h"
+#include "web_settings.h"
 
 namespace knomi::hw {
 
@@ -35,6 +38,9 @@ std::string g_ap_name;
 std::string g_report;
 int g_sta_failures = 0;
 bool g_ap_mode = false;
+// Setup-flow join attempt made while the access point is up: "idle", "joining", "failed", "ok".
+std::string g_join = "idle";
+std::string g_sta_ip;
 
 void set_status(const std::string& s) {
     std::lock_guard<std::mutex> l(g_mu);
@@ -47,7 +53,12 @@ void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
-        if (g_ap_mode) return;
+        if (g_ap_mode) {
+            std::lock_guard<std::mutex> l(g_mu);
+            g_sta_ip.clear();
+            if (g_join == "joining") g_join = "failed";
+            return;
+        }
         if (++g_sta_failures >= kStaAttempts) {
             ESP_LOGW(kTag, "station failed %d times; opening the setup access point", g_sta_failures);
             start_ap();
@@ -60,6 +71,11 @@ void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
         char ip[20];
         snprintf(ip, sizeof ip, IPSTR, IP2STR(&ev->ip_info.ip));
         g_sta_failures = 0;
+        {
+            std::lock_guard<std::mutex> l(g_mu);
+            g_sta_ip = ip;
+            if (g_join == "joining") g_join = "ok";
+        }
         set_status(ip);
         ESP_LOGI(kTag, "got ip %s", ip);
     }
@@ -76,6 +92,7 @@ void start_ap() {
     esp_wifi_set_mode(WIFI_MODE_APSTA);
     esp_wifi_set_config(WIFI_IF_AP, &ap);
     set_status("AP " + g_ap_name + " (192.168.4.1)");
+    captive_dns_start();
     ESP_LOGI(kTag, "access point %s up", g_ap_name.c_str());
 }
 
@@ -96,6 +113,7 @@ const char kPage[] = R"HTML(<!doctype html><meta name=viewport content="width=de
 input,button{font:inherit;margin:.3em 0}pre{background:#eee;padding:.6em}</style>
 <h1>helix-knomi</h1><pre id=s>loading</pre>
 <h2>Firmware</h2><input type=file id=f accept=.bin><button onclick=up()>Install</button><p id=p></p>
+<p><a href=/settings>Settings</a> &middot; <a href=/setup>WiFi and printer setup</a></p>
 <h2>WiFi</h2><form method=post action=/wifi><input name=ssid placeholder=SSID><br>
 <input name=pass type=password placeholder=Password><br><button>Save and restart</button></form>
 <script>
@@ -121,9 +139,10 @@ esp_err_t get_status(httpd_req_t* r) {
         report = g_report;
     }
     snprintf(body, sizeof body,
-             "firmware   %s %s\nbuilt      %s %s\npartition  %s\nnetwork    %s\nuptime     %llds\n"
+             "firmware   %s %s\nbuilt      %s %s\npartition  %s (%s)\nnetwork    %s\nuptime     %llds\n"
              "fps        %.1f\nheap       %u internal, %u psram\n",
-             app->project_name, app->version, app->date, app->time, run ? run->label : "?", net.c_str(),
+             app->project_name, app->version, app->date, app->time, run ? run->label : "?", boot_guard_state(),
+             net.c_str(),
              esp_timer_get_time() / 1000000, display_fps(),
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
@@ -139,6 +158,12 @@ void restart_soon() {
         esp_restart();
     }, "restart", 2048, nullptr, 5, nullptr);
 }
+
+}  // namespace
+
+void net_restart_soon() { restart_soon(); }
+
+namespace {
 
 // Raw body: the page's fetch() and `curl --data-binary @fw.bin http://ip/update`.
 esp_err_t post_update(httpd_req_t* r) {
@@ -161,6 +186,7 @@ esp_err_t post_update(httpd_req_t* r) {
     }
     if (esp_ota_end(ota) != ESP_OK)
         return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "image failed verification");
+    boot_guard_arm();
     if (esp_ota_set_boot_partition(target) != ESP_OK)
         return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "could not select the new image");
     httpd_resp_sendstr(r, "Installed. Restarting.");
@@ -181,6 +207,15 @@ void url_decode(char* s) {
     *o = 0;
 }
 
+void save_creds(const char* ssid, const char* pass) {
+    nvs_handle_t h;
+    ESP_ERROR_CHECK(nvs_open(kNvsNs, NVS_READWRITE, &h));
+    nvs_set_str(h, "ssid", ssid);
+    nvs_set_str(h, "pass", pass);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
 esp_err_t post_wifi(httpd_req_t* r) {
     char body[256] = {};
     const int n = httpd_req_recv(r, body, sizeof body - 1);
@@ -191,12 +226,7 @@ esp_err_t post_wifi(httpd_req_t* r) {
     url_decode(ssid);
     url_decode(pass);
     if (!ssid[0]) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "SSID is empty");
-    nvs_handle_t h;
-    ESP_ERROR_CHECK(nvs_open(kNvsNs, NVS_READWRITE, &h));
-    nvs_set_str(h, "ssid", ssid);
-    nvs_set_str(h, "pass", pass);
-    nvs_commit(h);
-    nvs_close(h);
+    save_creds(ssid, pass);
     httpd_resp_sendstr(r, "Saved. Restarting.");
     restart_soon();
     return ESP_OK;
@@ -206,6 +236,8 @@ void start_http() {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.recv_wait_timeout = 30;
     cfg.stack_size = 8192;
+    cfg.max_uri_handlers = 24;
+    cfg.lru_purge_enable = true;
     httpd_handle_t s = nullptr;
     ESP_ERROR_CHECK(httpd_start(&s, &cfg));
     const httpd_uri_t uris[] = {
@@ -215,6 +247,7 @@ void start_http() {
         {"/wifi", HTTP_POST, post_wifi, nullptr},
     };
     for (const auto& u : uris) httpd_register_uri_handler(s, &u);
+    web_settings_register(s);
 }
 
 }  // namespace
@@ -227,6 +260,40 @@ std::string net_status() {
 void net_set_report(const std::string& text) {
     std::lock_guard<std::mutex> l(g_mu);
     g_report = text;
+}
+
+bool net_ap_mode() { return g_ap_mode; }
+
+std::string net_ap_name() { return g_ap_name; }
+
+std::string net_join_state() {
+    std::lock_guard<std::mutex> l(g_mu);
+    return g_join;
+}
+
+std::string net_sta_ip() {
+    std::lock_guard<std::mutex> l(g_mu);
+    return g_sta_ip;
+}
+
+bool net_join(const std::string& ssid, const std::string& pass) {
+    save_creds(ssid.c_str(), pass.c_str());
+    if (!g_ap_mode) {
+        restart_soon();
+        return true;
+    }
+    wifi_config_t sta = {};
+    std::snprintf(reinterpret_cast<char*>(sta.sta.ssid), sizeof sta.sta.ssid, "%s", ssid.c_str());
+    std::snprintf(reinterpret_cast<char*>(sta.sta.password), sizeof sta.sta.password, "%s", pass.c_str());
+    {
+        std::lock_guard<std::mutex> l(g_mu);
+        g_join = "joining";
+        g_sta_ip.clear();
+    }
+    esp_wifi_disconnect();
+    esp_wifi_set_config(WIFI_IF_STA, &sta);
+    esp_wifi_connect();
+    return false;
 }
 
 void net_start() {

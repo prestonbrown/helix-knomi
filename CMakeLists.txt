@@ -12,9 +12,22 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(KNOMI_SIM_SDL "Build the simulator's SDL window" ON)
 
 # Core logic and pixel drawing: no LVGL, testable on its own.
-add_library(knomi_core STATIC src/face_state.cpp src/palette.cpp src/pixel_draw.cpp)
+add_library(cjson STATIC lib/cjson/cJSON.c)
+target_include_directories(cjson PUBLIC lib/cjson)
+target_link_libraries(cjson PUBLIC m)
+
+add_library(knomi_core STATIC src/face_state.cpp src/palette.cpp src/settings.cpp src/dns_reply.cpp
+    src/accel_filter.cpp src/sensor_codec.cpp src/version_compare.cpp src/update_manifest.cpp
+    src/pixel_draw.cpp)
 target_include_directories(knomi_core PUBLIC src)
+target_link_libraries(knomi_core PUBLIC cjson)
 target_compile_options(knomi_core PRIVATE -Wall -Wextra)
+
+# Moonraker JSON-RPC protocol: the session that turns messages into a snapshot.
+add_library(knomi_moonraker STATIC src/moonraker/protocol.cpp)
+target_include_directories(knomi_moonraker PUBLIC src)
+target_link_libraries(knomi_moonraker PUBLIC knomi_core cjson)
+target_compile_options(knomi_moonraker PRIVATE -Wall -Wextra)
 
 # LVGL, compiled from source with the simulator's lv_conf.h.
 file(GLOB_RECURSE LVGL_SOURCES CONFIGURE_DEPENDS lib/lvgl/src/*.c)
@@ -34,6 +47,11 @@ target_link_libraries(lvgl PUBLIC m)
 add_library(knomi_ui STATIC
     src/readout.cpp
     src/effects.cpp
+    src/screensaver.cpp
+    src/savers/fireflies.cpp
+    src/savers/starfield.cpp
+    src/savers/analog.cpp
+    src/savers/orbits.cpp
     src/faces/comet_ring.cpp
     src/faces/slosh.cpp
     src/fonts/font_big_84.c
@@ -46,6 +64,9 @@ add_executable(knomi-sim sim/main.cpp sim/scenario.cpp)
 target_link_libraries(knomi-sim PRIVATE knomi_ui)
 
 enable_testing()
-add_executable(knomi-tests tests/test_main.cpp tests/test_face_state.cpp tests/test_pixel_draw.cpp)
-target_link_libraries(knomi-tests PRIVATE knomi_core)
+add_executable(knomi-tests tests/test_main.cpp tests/test_face_state.cpp tests/test_settings.cpp
+    tests/test_sensors.cpp tests/test_moonraker.cpp tests/test_version.cpp tests/test_update_manifest.cpp
+    tests/test_pixel_draw.cpp)
+target_link_libraries(knomi-tests PRIVATE knomi_core knomi_moonraker)
+target_compile_definitions(knomi-tests PRIVATE KNOMI_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 add_test(NAME knomi-tests COMMAND knomi-tests)
