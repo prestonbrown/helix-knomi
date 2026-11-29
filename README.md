@@ -1,21 +1,23 @@
 # helix-knomi
 
-Replacement firmware for the BigTreeTech **KNOMI 2** that turns it into a print-status display
-you can read from across the room. It works with any Klipper printer running Moonraker.
+Replacement firmware for the BigTreeTech **KNOMI 2** and the Mellow **FLY-Halo** that turns them
+into a print-status display you can read from across the room. It works with any Klipper
+printer running Moonraker.
 
 ![Comet and Slosh faces in four states](docs/img/knomi-faces.png)
 
 The stock KNOMI shows an animated character. helix-knomi shows what the printer is doing: one
 big number for the current job, a color for its state, and smaller detail under it for when
-you're standing next to the printer. You never have to touch it, which matters on something
-bolted to a moving toolhead. Setup and settings are web pages you open on your phone.
+you're standing next to the printer. You never have to touch it while it prints, which matters
+on something bolted to a moving toolhead. Setup starts from a QR code on the screen, and a few
+settings can be changed on the screen itself while the printer is idle.
 
 It comes from the [HelixScreen](https://github.com/prestonbrown/helixscreen) project and
 uses HelixScreen's theme colors when both are installed. You don't need HelixScreen to run it.
 
-> **Status: v0.1.0, early.** It runs daily on one KNOMI 2 on a Voron 2.4. First-time setup on
-> a fresh unit has had very little testing so far, so please
-> [open an issue](https://github.com/prestonbrown/helix-knomi/issues) if anything goes wrong.
+> **Status: early.** It runs daily on a KNOMI 2 on a Voron 2.4 and has been tested on a FLY-Halo.
+> Please [open an issue](https://github.com/prestonbrown/helix-knomi/issues) if anything goes
+> wrong, especially during first-time setup.
 
 ## Faces
 
@@ -24,7 +26,7 @@ There are two faces. Pick one in the settings.
 | Comet | Slosh |
 |:---:|:---:|
 | <img src="docs/img/knomi-comet-tour.gif" width="300" alt="Comet face cycling through every state"> | <img src="docs/img/knomi-slosh-tour.gif" width="300" alt="Slosh face cycling through every state"> |
-| A thick progress ring whose bright head sheds sparks. While heating it turns into a flickering ember arc. | The screen is a tank. It fills as the print goes, and the liquid tilts and sloshes when the toolhead moves, using the accelerometer on the KNOMI 2 board. |
+| A thick progress ring whose bright head sheds sparks. While heating it turns into a flickering ember arc. | The screen is a tank. It fills as the print goes, and the liquid tilts and sloshes when the toolhead moves, using the accelerometer on the KNOMI 2 board (the FLY-Halo has none, so its liquid stays level). |
 
 The thin outer ring shows the color of the loaded filament (red in these captures).
 
@@ -48,22 +50,64 @@ All of these images are real frames captured from a KNOMI 2, using its demo mode
 
 ## Install
 
-KNOMI 2 only for now; KNOMI 1 support is planned. You need the KNOMI on your WiFi with BTT's
-stock firmware. You don't need a USB cable.
+KNOMI 1 support is planned. Download the files below from the
+[latest release](https://github.com/prestonbrown/helix-knomi/releases/latest).
 
-1. Download `helix-knomi-knomi2.bin` from the
-   [latest release](https://github.com/prestonbrown/helix-knomi/releases/latest).
+### KNOMI 2 (over WiFi, no cable)
+
+You need the KNOMI on your WiFi with BTT's stock firmware.
+
+1. Download `helix-knomi-knomi2.bin`.
 2. Open the KNOMI's address in a browser (`http://knomi.local`, or its IP from your router)
    and upload the file on the stock **Update FW** page as firmware. Never upload it as the
    filesystem: that area holds BTT's animations, and helix-knomi leaves it alone.
-3. The KNOMI restarts into helix-knomi, normally at the same address. If it can't join your
-   WiFi it opens a `helix-knomi-XXXX` access point instead. Join it from your phone and the
-   setup page opens.
-4. Open `http://<address>/settings`, tap your printer in the list (or type its address),
-   choose a face, and press Save. The KNOMI searches the network right after it starts, so
-   give it about a minute before you open the page.
+3. The KNOMI restarts into helix-knomi, normally at the same address, and carries over the
+   WiFi it already knew. Continue with [Setup](#setup).
+
+### FLY-Halo (USB, once)
+
+Mellow's stock firmware has no upload page, so the first install is over USB. After that,
+updates come over WiFi like on the KNOMI. You need `esptool`
+(`pip install esptool`) and `helix-knomi-fly-halo-usb-full.bin`.
+
+1. Hold the **B** button on the back of the Halo while you plug it into your computer over
+   USB-C, then let go. It is now waiting for a download.
+2. Back up the stock firmware first, so you can always go back (this takes about 25 minutes):
+   `esptool.py --chip esp32s3 read_flash 0 0x1000000 halo-stock.bin`
+3. Install: `esptool.py --chip esp32s3 write_flash 0x0 helix-knomi-fly-halo-usb-full.bin`
+4. Unplug it and plug it back in **without** holding B. You should see the HelixScreen logo
+   fade in, then a QR code. Continue with [Setup](#setup).
+
+To go back to stock: hold B while plugging in, then
+`esptool.py --chip esp32s3 write_flash 0x0 halo-stock.bin`.
+
+### Setup
+
+<img src="docs/img/setup-qr.png" width="200" align="right" alt="The setup QR code on the screen">
+
+If the display doesn't know your WiFi, it shows **Scan to set up** with a QR code. Scan it with
+your phone's camera (iPhone and Android both read it) and accept joining the
+`helix-knomi-XXXX` network. The setup page opens by itself; if it doesn't, open
+`http://192.168.4.1` in the browser. Pick your WiFi, enter the password, then pick your printer.
+
+Once it's on your WiFi without a printer, the screen shows a second QR code that opens the
+settings page, and on a touch screen you can also pick the printer from the on-screen menu
+(below). The display searches the network for Moonraker right after it starts, so the printer
+list fills in within a minute.
 
 <img src="docs/img/settings-phone.png" width="260" alt="The settings page on a phone">
+
+### On the screen
+
+While the printer is idle, the touch screen does two things. Nothing responds to touch while
+the printer is busy.
+
+- **Swipe** left or right on the clock to change the screensaver. Your pick sticks.
+- **Hold** for about a second, on the clock or on the no-printer screen, to open a menu:
+  printer (from the list the display found), face, screensaver and brightness. It closes
+  itself after 20 seconds, or as soon as the printer starts doing something.
+
+<img src="docs/img/menu.png" width="520" alt="The on-screen menu: main page, printer list, screensavers">
 
 ### Updates
 
@@ -80,8 +124,9 @@ can always install another version.
 
 ### Going back to stock
 
-Upload BTT's `knomi2_firmware.bin` on the helix-knomi page at `http://<address>/`. Your stock
-animations are still on the KNOMI, so it comes back exactly as it was.
+KNOMI 2: upload BTT's `knomi2_firmware.bin` on the helix-knomi page at `http://<address>/`.
+Your stock animations are still on the KNOMI, so it comes back exactly as it was. FLY-Halo:
+restore the backup you made over USB (see above).
 
 ## Settings
 
@@ -90,7 +135,7 @@ animations are still on the KNOMI, so it comes back exactly as it was.
 | Printer | Moonraker's address and port (7125 by default) |
 | Face | `comet` or `slosh` |
 | Colors | `helixscreen` uses HelixScreen's theme when it has published one; anything else uses the built-in palette |
-| Brightness | Backlight, 0 to 100% |
+| Brightness | Backlight, 0 to 100% (25/50/75/100% from the on-screen menu) |
 | Screensaver | `rotate`, or one of `starfield`, `fireflies`, `orbits`, `analog` |
 | Done hold | Minimum minutes the finished-print screen stays up |
 | Time zone | POSIX TZ string for the clock, for example `EST5EDT,M3.2.0,M11.1.0` or `CET-1CEST,M3.5.0,M10.5.0/3` |
@@ -120,12 +165,12 @@ ESP-IDF 5.5.5 with LVGL 9. The easiest way to build is the official container:
 ```bash
 docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/work -w /work/firmware \
   espressif/idf:v5.5.5 idf.py build
-# image: firmware/build/helix_knomi.bin
+# image: firmware/build/helix_knomi.bin; for the FLY-Halo add -B build-halo -DKNOMI_BOARD=fly-halo
 curl --data-binary @firmware/build/helix_knomi.bin http://<address>/update
 ```
 
-The image is built for BTT's own partition table, since an over-the-air install can't change
-it. The design notes, hardware details and the reasons behind these constraints are in
+Both boards use BTT's KNOMI 2 partition table, since an over-the-air install from BTT's stock
+firmware can't change it. Board pins live in `firmware/main/board.h`. The design notes, hardware details and the reasons behind these constraints are in
 [docs/DESIGN.md](docs/DESIGN.md).
 
 ### Web endpoints
