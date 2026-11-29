@@ -19,3 +19,9 @@ CONFIG_LOG_TIMESTAMP_SOURCE_SYSTEM=y
 # HTTPS to the release server: verify against the bundled root certificates.
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
+# A main loop that stops coming round for 10 s resets the unit, and the boot guard counts it.
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
+# The HTTP server alone takes 9 (listen, control, 7 sessions); the websocket, the update
+# download, discovery probes and captive DNS need their own.
+CONFIG_LWIP_MAX_SOCKETS=16
