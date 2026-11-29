@@ -106,17 +106,6 @@ void init_nvs() {
     ESP_ERROR_CHECK(err);
 }
 
-// Several crash boots in a row: WiFi and the update page only, with no display, Moonraker,
-// settings, updater checks, discovery, SNTP or captive DNS. The tick clears the crash streak
-// after a clean run, so the next power cycle tries a normal boot again.
-[[noreturn]] void run_safe_mode() {
-    ESP_LOGE(kTag, "safe mode; install an update or restart from the web page to leave it");
-    for (;;) {
-        hw::boot_guard_tick();
-        vTaskDelay(pdMS_TO_TICKS(1000));
-    }
-}
-
 constexpr int64_t kFramePeriodUs = 16000;  // the loop's pace: up to ~60 frames a second
 constexpr uint32_t kUiStack = 16384;
 constexpr UBaseType_t kUiPriority = 5;
@@ -161,6 +150,17 @@ std::string profile_report(const char* face) {
 
 void ui_main(void* arg);
 
+// Several crash boots in a row: WiFi and the update page only, with no display, Moonraker,
+// settings, updater checks, discovery, SNTP or captive DNS. The tick clears the crash streak
+// after a clean run, so the next power cycle tries a normal boot again.
+[[noreturn]] void run_safe_mode() {
+    ESP_LOGE(kTag, "safe mode; install an update or restart from the web page to leave it");
+    for (;;) {
+        hw::boot_guard_tick();
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+
 }  // namespace
 
 extern "C" void app_main() {
@@ -182,7 +182,8 @@ extern "C" void app_main() {
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     esp_netif_sntp_init(&sntp);
 
-    // LVGL and the faces run on core 1, away from WiFi and the HTTP server on core 0.
+    // LVGL and the faces run on core 1, away from WiFi and the HTTP server on core 0. That
+    // task is the one the task watchdog watches; this one returns.
     static Settings boot_settings;
     boot_settings = applied;
     xTaskCreatePinnedToCore(ui_main, "ui", kUiStack, &boot_settings, kUiPriority, nullptr, 1);
@@ -192,8 +193,8 @@ namespace {
 
 void ui_main(void* arg) {
     Settings& applied = *static_cast<Settings*>(arg);
-    // The task watchdog (CONFIG_ESP_TASK_WDT_TIMEOUT_S) resets a startup or loop in this task
-    // that stops making progress, which the boot guard then counts.
+    // The task watchdog (CONFIG_ESP_TASK_WDT_TIMEOUT_S) resets a startup or main loop that
+    // stops making progress, which the boot guard then counts.
     esp_task_wdt_add(nullptr);
     if (!hw::display_init()) {
         ESP_LOGE(kTag, "no display; staying up for the update page");

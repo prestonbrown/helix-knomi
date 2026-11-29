@@ -186,9 +186,9 @@ esp_err_t get_status(httpd_req_t* r) {
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
     httpd_resp_set_type(r, "text/plain");
-    httpd_resp_send_chunk(r, body, HTTPD_RESP_USE_STRLEN);
-    if (!report.empty()) httpd_resp_send_chunk(r, report.c_str(), report.size());
-    const esp_err_t e = httpd_resp_send_chunk(r, nullptr, 0);
+    esp_err_t e = httpd_resp_send_chunk(r, body, HTTPD_RESP_USE_STRLEN);
+    if (e == ESP_OK && !report.empty()) e = httpd_resp_send_chunk(r, report.c_str(), report.size());
+    if (e == ESP_OK) e = httpd_resp_send_chunk(r, nullptr, 0);
     if (e == ESP_OK) boot_guard_note_page_served();
     return e;
 }
