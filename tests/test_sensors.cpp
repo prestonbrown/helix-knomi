@@ -137,3 +137,59 @@ TEST("long press survives a timer wrap") {
     CHECK(!t.update(true, 0xFFFFFF00u));
     CHECK(t.update(true, 0x000000FFu + 0x400));
 }
+
+namespace {
+
+TouchFrame touch(int x, int y) {
+    TouchFrame f;
+    f.down = true;
+    f.fingers = 1;
+    f.x = x;
+    f.y = y;
+    return f;
+}
+
+TouchFrame lift() { return TouchFrame{}; }
+
+// Feeds a straight drag from (x0, y) to (x1, y) over `ms`, one sample every 20 ms, then
+// the lift. Returns the gesture reported at the lift, and checks none came earlier.
+Gesture drag(GestureTracker& g, int x0, int x1, int y, uint32_t ms, uint32_t t0 = 1000) {
+    for (uint32_t t = 0; t <= ms; t += 20) {
+        const int x = x0 + static_cast<int>((x1 - x0) * static_cast<float>(t) / static_cast<float>(ms));
+        CHECK(g.update(touch(x, y), t0 + t) == Gesture::None);
+    }
+    return g.update(lift(), t0 + ms + 20);
+}
+
+}  // namespace
+
+TEST("a quick horizontal drag is a swipe in its direction, reported at the lift") {
+    GestureTracker g;
+    CHECK(drag(g, 60, 180, 120, 200) == Gesture::SwipeRight);
+    CHECK(drag(g, 180, 60, 120, 200, 5000) == Gesture::SwipeLeft);
+}
+
+TEST("short, mostly vertical or slow drags are not swipes") {
+    GestureTracker g;
+    CHECK(drag(g, 100, 140, 120, 150) == Gesture::None);  // 40 px: under the distance
+    CHECK(drag(g, 100, 230, 120, 1500, 5000) == Gesture::None);  // too slow
+    for (uint32_t t = 0; t <= 200; t += 20)
+        CHECK(g.update(touch(120 + static_cast<int>(t / 10), 40 + static_cast<int>(t)), 9000 + t) == Gesture::None);
+    CHECK(g.update(lift(), 9300) == Gesture::None);  // 20 px across, 200 px down
+}
+
+TEST("a finger held still reports one long press while held, and its lift reports nothing") {
+    GestureTracker g;
+    int presses = 0;
+    for (uint32_t t = 0; t <= 2000; t += 20)
+        if (g.update(touch(120 + (t / 20) % 3, 120), 100 + t) == Gesture::LongPress) presses++;
+    CHECK(presses == 1);
+    CHECK(g.update(lift(), 2200) == Gesture::None);
+}
+
+TEST("a slow drag that wanders is neither a long press nor a swipe") {
+    GestureTracker g;
+    for (uint32_t t = 0; t <= 1200; t += 20)
+        CHECK(g.update(touch(100 + static_cast<int>(t / 30), 120), t) == Gesture::None);
+    CHECK(g.update(lift(), 1300) == Gesture::None);
+}

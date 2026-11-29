@@ -52,6 +52,8 @@ public:
         readout_.build(screen);
     }
 
+    Screensaver* screensaver() override { return saver_.get(); }
+
     void accel(float ax, float /*ay*/) override { ax_ = ax; }
 
     void tick(const FaceModel& m, float dt) override {

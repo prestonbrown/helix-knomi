@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sensor_codec.h"
 
+#include <cstdlib>
+
 namespace knomi {
 
 void decode_lis2dw12(const uint8_t bytes[6], AccelRange range, float out_g[3]) {
@@ -33,6 +35,35 @@ bool LongPressTracker::update(bool down, uint32_t now_ms) {
         down_since_ms_ = now_ms;
     }
     return static_cast<uint32_t>(now_ms - down_since_ms_) >= hold_ms_;
+}
+
+Gesture GestureTracker::update(const TouchFrame& f, uint32_t now_ms) {
+    if (f.down) {
+        if (!down_) {
+            down_ = true;
+            moved_ = false;
+            long_sent_ = false;
+            x0_ = x_ = f.x;
+            y0_ = y_ = f.y;
+            t0_ = now_ms;
+            return Gesture::None;
+        }
+        x_ = f.x;
+        y_ = f.y;
+        if (std::abs(x_ - x0_) > kSlopPx || std::abs(y_ - y0_) > kSlopPx) moved_ = true;
+        if (!moved_ && !long_sent_ && now_ms - t0_ >= kLongPressMs) {
+            long_sent_ = true;
+            return Gesture::LongPress;
+        }
+        return Gesture::None;
+    }
+    if (!down_) return Gesture::None;
+    down_ = false;
+    if (long_sent_) return Gesture::None;
+    const int dx = x_ - x0_, dy = y_ - y0_;
+    if (now_ms - t0_ > kSwipeMaxMs || std::abs(dx) < kSwipeMinPx || std::abs(dx) < 2 * std::abs(dy))
+        return Gesture::None;
+    return dx > 0 ? Gesture::SwipeRight : Gesture::SwipeLeft;
 }
 
 }  // namespace knomi

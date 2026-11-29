@@ -21,6 +21,7 @@
 #include "face_state.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "cst816s.h"
 #include "discovery.h"
 #include "lis2dw12.h"
 #include "moonraker/latest_slot.h"
@@ -29,7 +30,10 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "scenario.h"
+#include "screensaver.h"
+#include "sensor_codec.h"
 #include "settings_store.h"
+#include "toast.h"
 #include "updater.h"
 
 using namespace knomi;
@@ -72,6 +76,14 @@ bool same_palette(const std::optional<Palette>& a, const std::optional<Palette>&
 bool needs_restart(const Settings& a, const Settings& b) {
     return a.mr_host != b.mr_host || a.mr_port != b.mr_port || a.face != b.face || a.saver != b.saver ||
            a.done_hold_min != b.done_hold_min;
+}
+
+const char* saver_title(const std::string& name) {
+    if (name == "fireflies") return "Fireflies";
+    if (name == "starfield") return "Starfield";
+    if (name == "analog") return "Analog clock";
+    if (name == "orbits") return "Orbits";
+    return "Rotating all";
 }
 
 void apply_tz(const std::string& tz) {
@@ -212,6 +224,14 @@ void ui_main(void* arg) {
     face->set_screensaver(applied.saver);
     face->build(lv_screen_active());
     hw::draw_profile_attach(lv_screen_active());
+
+    // Touch is for the idle screen only: a swipe picks the screensaver, a long press goes
+    // back to rotating them. Nothing responds to touch while the printer is busy.
+    const bool touch = hw::cst816s_init();
+    ESP_LOGI(kTag, "touch %s", touch ? "running" : "absent");
+    Toast toast;
+    toast.build(lv_layer_top());
+    GestureTracker gestures;
     const char* face_name = applied.face == "slosh" ? "slosh" : "comet";
 
     FaceStateConfig cfg;
@@ -292,6 +312,31 @@ void ui_main(void* arg) {
         hw::AccelReading a;
         if (accel && hw::lis2dw12_latest(&a)) face->accel(a.horizontal_g, a.vertical_g);
         face->tick(m, dt);
+
+        TouchFrame tf;
+        if (touch && hw::cst816s_read(&tf)) {
+            const Gesture g = gestures.update(tf, static_cast<uint32_t>(now_us / 1000));
+            Screensaver* saver = face->screensaver();
+            if (g != Gesture::None && m.state == FaceState::Idle && saver) {
+                std::string chosen = "rotate";
+                if (g == Gesture::LongPress) {
+                    saver->set_auto_rotate(true);
+                    toast.show("Rotating all");
+                } else {
+                    saver->set_auto_rotate(false);
+                    saver->step(g == Gesture::SwipeLeft ? 1 : -1);
+                    chosen = saver->current_name();
+                    toast.show(saver_title(chosen));
+                }
+                ESP_LOGI(kTag, "gesture %d: screensaver %s", static_cast<int>(g), chosen.c_str());
+                // Applied first, so the settings poll does not see a boot-time change and restart.
+                applied.saver = chosen;
+                Settings saved = hw::settings_current();
+                saved.saver = chosen;
+                hw::settings_save(saved);
+            }
+        }
+        toast.tick(dt);
 
         const int64_t ticked = esp_timer_get_time();
         lv_timer_handler();

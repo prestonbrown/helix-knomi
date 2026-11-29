@@ -50,4 +50,28 @@ private:
     uint32_t down_since_ms_ = 0;
 };
 
+enum class Gesture { None, SwipeLeft, SwipeRight, LongPress };
+
+// Turns touch samples into swipes and long presses from the coordinates, without the
+// controller's own gesture codes. A swipe is reported at the lift: at least kSwipeMinPx
+// across, mostly horizontal, within kSwipeMaxMs. A long press is reported once, while the
+// finger is still down, after kLongPressMs within kSlopPx of where it landed.
+class GestureTracker {
+public:
+    static constexpr int kSwipeMinPx = 60;
+    static constexpr uint32_t kSwipeMaxMs = 800;
+    static constexpr int kSlopPx = 15;
+    static constexpr uint32_t kLongPressMs = 700;
+
+    // Feed each sample with a monotonic millisecond timestamp.
+    Gesture update(const TouchFrame& f, uint32_t now_ms);
+
+private:
+    bool down_ = false;
+    bool moved_ = false;
+    bool long_sent_ = false;
+    int x0_ = 0, y0_ = 0, x_ = 0, y_ = 0;
+    uint32_t t0_ = 0;
+};
+
 }  // namespace knomi

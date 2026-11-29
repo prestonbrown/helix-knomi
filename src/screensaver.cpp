@@ -27,11 +27,13 @@ void Screensaver::set_opacity(lv_opa_t opa) {
 
 namespace {
 
-// Owns every saver, shows one, and after the interval of Idle time fades to the next.
-// Only Idle time counts, so a long print does not use up the interval.
+// Owns every saver and shows one. With auto-rotate on, it fades to the next after the
+// interval of Idle time; only Idle time counts, so a long print does not use up the
+// interval. step() fades to a neighbor at once.
 class RotatingSaver final : public Screensaver {
 public:
-    explicit RotatingSaver(float interval_s) : interval_s_(interval_s) {
+    RotatingSaver(float interval_s, size_t start, bool auto_rotate)
+        : interval_s_(interval_s), current_(start), auto_(auto_rotate) {
         savers_.push_back(make_fireflies_saver());
         savers_.push_back(make_starfield_saver());
         savers_.push_back(make_analog_saver());
@@ -43,7 +45,7 @@ public:
             s->build(parent);
             s->set_active(false);
         }
-        savers_[0]->set_active(true);
+        savers_[current_]->set_active(true);
     }
 
     void tick(const FaceModel& m, float dt) override {
@@ -55,38 +57,61 @@ public:
         return savers_[fading_ ? next_ : current_]->shows_clock();
     }
 
+    bool step(int dir) override {
+        if (fading_) finish_fade();
+        const size_t n = savers_.size();
+        begin_fade((current_ + n + (dir > 0 ? 1 : n - 1)) % n);
+        return true;
+    }
+
+    void set_auto_rotate(bool on) override {
+        auto_ = on;
+        held_s_ = 0.0f;
+    }
+
+    const char* current_name() const override { return kSaverNames[fading_ ? next_ : current_]; }
+
 protected:
     void on_build(lv_obj_t*) override {}
     void animate(const FaceModel&, float) override {}
 
 private:
+    void begin_fade(size_t to) {
+        fading_ = true;
+        fade_s_ = 0.0f;
+        next_ = to;
+        savers_[next_]->set_opacity(LV_OPA_TRANSP);
+        savers_[next_]->set_active(true);
+    }
+
+    void finish_fade() {
+        savers_[current_]->set_active(false);
+        savers_[current_]->set_opacity(LV_OPA_COVER);
+        savers_[next_]->set_opacity(LV_OPA_COVER);
+        current_ = next_;
+        fading_ = false;
+        held_s_ = 0.0f;
+    }
+
     void advance(float dt) {
         if (!fading_) {
+            if (!auto_) return;
             held_s_ += dt;
             if (held_s_ < interval_s_) return;
-            fading_ = true;
-            fade_s_ = 0.0f;
-            next_ = (current_ + 1) % savers_.size();
-            savers_[next_]->set_opacity(LV_OPA_TRANSP);
-            savers_[next_]->set_active(true);
+            begin_fade((current_ + 1) % savers_.size());
         }
         fade_s_ += dt;
         const float f = fade_s_ >= kCrossfadeS ? 1.0f : fade_s_ / kCrossfadeS;
         savers_[current_]->set_opacity(static_cast<lv_opa_t>(255.0f * (1.0f - f)));
         savers_[next_]->set_opacity(static_cast<lv_opa_t>(255.0f * f));
-        if (f >= 1.0f) {
-            savers_[current_]->set_active(false);
-            savers_[current_]->set_opacity(LV_OPA_COVER);
-            current_ = next_;
-            fading_ = false;
-            held_s_ = 0.0f;
-        }
+        if (f >= 1.0f) finish_fade();
     }
 
     std::vector<std::unique_ptr<Screensaver>> savers_;
     float interval_s_;
     float held_s_ = 0.0f, fade_s_ = 0.0f;
     size_t current_ = 0, next_ = 0;
+    bool auto_ = true;
     bool fading_ = false;
 };
 
@@ -99,11 +124,9 @@ bool is_screensaver_name(const std::string& name) {
 }
 
 std::unique_ptr<Screensaver> make_screensaver(const std::string& name, float rotate_interval_s) {
-    if (name == "fireflies") return make_fireflies_saver();
-    if (name == "starfield") return make_starfield_saver();
-    if (name == "analog") return make_analog_saver();
-    if (name == "orbits") return make_orbits_saver();
-    return std::make_unique<RotatingSaver>(rotate_interval_s);
+    for (int i = 0; i < kSaverCount; i++)
+        if (name == kSaverNames[i]) return std::make_unique<RotatingSaver>(rotate_interval_s, i, false);
+    return std::make_unique<RotatingSaver>(rotate_interval_s, 0, true);
 }
 
 }  // namespace knomi

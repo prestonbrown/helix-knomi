@@ -23,6 +23,14 @@ public:
     // False when the saver draws its own clock and the readout's digits would be a duplicate.
     virtual bool shows_clock() const { return true; }
 
+    // Crossfades to the next (dir > 0) or previous saver in kSaverNames order. False for a
+    // saver that has no others to move to.
+    virtual bool step(int /*dir*/) { return false; }
+    // Whether the saver moves on by itself every interval.
+    virtual void set_auto_rotate(bool /*on*/) {}
+    // The kSaverNames entry being shown (or faded to), or null for a single saver.
+    virtual const char* current_name() const { return nullptr; }
+
     // A saver that is not active stays hidden and is not ticked (used by "rotate").
     void set_active(bool on) { active_ = on; }
     void set_opacity(lv_opa_t opa);
@@ -43,8 +51,9 @@ constexpr float kCrossfadeS = 1.2f;
 constexpr const char* kSaverNames[] = {"fireflies", "starfield", "analog", "orbits"};
 constexpr int kSaverCount = sizeof kSaverNames / sizeof kSaverNames[0];
 
-// "rotate" or one of kSaverNames. Anything else falls back to "rotate".
-// `rotate_interval_s` only matters for rotate.
+// "rotate" or one of kSaverNames. Anything else falls back to "rotate". Either way the
+// result owns every saver, so step() can move between them: a single name starts there with
+// auto-rotate off. `rotate_interval_s` only matters while auto-rotate is on.
 std::unique_ptr<Screensaver> make_screensaver(const std::string& name,
                                               float rotate_interval_s = kRotateIntervalS);
 bool is_screensaver_name(const std::string& name);  // "rotate" or a single saver

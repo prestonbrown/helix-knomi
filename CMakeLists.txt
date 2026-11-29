@@ -47,6 +47,7 @@ target_link_libraries(lvgl PUBLIC m)
 # Faces and fonts: everything that draws.
 add_library(knomi_ui STATIC
     src/readout.cpp
+    src/toast.cpp
     src/effects.cpp
     src/screensaver.cpp
     src/savers/fireflies.cpp

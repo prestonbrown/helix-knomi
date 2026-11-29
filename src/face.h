@@ -25,6 +25,8 @@ struct FaceModel {
     float clock_s = -1.0f;     // local seconds since midnight with a fraction, negative when unknown
 };
 
+class Screensaver;
+
 class Face {
 public:
     virtual ~Face() = default;
@@ -39,6 +41,8 @@ public:
     // Toolhead acceleration in g, low-pass filtered. Faces that don't move with the
     // toolhead ignore it.
     virtual void accel(float /*ax*/, float /*ay*/) {}
+    // The Idle screensaver, after build().
+    virtual Screensaver* screensaver() { return nullptr; }
 
 protected:
     std::string saver_name_ = "rotate";

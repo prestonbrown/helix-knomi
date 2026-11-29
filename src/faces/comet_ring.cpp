@@ -111,6 +111,8 @@ public:
         readout_.build(screen);
     }
 
+    Screensaver* screensaver() override { return saver_.get(); }
+
     void tick(const FaceModel& m, float dt) override {
         const uint32_t color = state_color(m.state, m.palette);
         ui::set_bg_color(screen_, m.palette.screen_bg);
