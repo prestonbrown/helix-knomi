@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Desktop build: the simulator and the unit tests. The device firmware is an ESP-IDF
+# project of its own (not here yet).
+cmake_minimum_required(VERSION 3.20)
+project(helix_knomi C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(KNOMI_SIM_SDL "Build the simulator's SDL window" ON)
+
+# Core logic: no LVGL, testable on its own.
+add_library(knomi_core STATIC src/face_state.cpp src/palette.cpp)
+target_include_directories(knomi_core PUBLIC src)
+target_compile_options(knomi_core PRIVATE -Wall -Wextra)
+
+# LVGL, compiled from source with the simulator's lv_conf.h.
+file(GLOB_RECURSE LVGL_SOURCES CONFIGURE_DEPENDS lib/lvgl/src/*.c)
+add_library(lvgl STATIC ${LVGL_SOURCES})
+target_include_directories(lvgl PUBLIC lib/lvgl sim)
+target_compile_definitions(lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
+if(KNOMI_SIM_SDL)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(SDL2 REQUIRED sdl2)
+    target_compile_definitions(lvgl PUBLIC KNOMI_SIM_SDL)
+    target_include_directories(lvgl PUBLIC ${SDL2_INCLUDE_DIRS})
+    target_link_libraries(lvgl PUBLIC ${SDL2_LIBRARIES})
+endif()
+target_link_libraries(lvgl PUBLIC m)
+
+# Faces and fonts: everything that draws.
+add_library(knomi_ui STATIC
+    src/readout.cpp
+    src/faces/comet_ring.cpp
+    src/fonts/font_big_84.c
+    src/fonts/font_bold_18.c
+    src/fonts/font_bold_14.c)
+target_link_libraries(knomi_ui PUBLIC knomi_core lvgl)
+target_compile_options(knomi_ui PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra>)
+
+add_executable(knomi-sim sim/main.cpp sim/scenario.cpp)
+target_link_libraries(knomi-sim PRIVATE knomi_ui)
+
+enable_testing()
+add_executable(knomi-tests tests/test_main.cpp tests/test_face_state.cpp)
+target_link_libraries(knomi-tests PRIVATE knomi_core)
+add_test(NAME knomi-tests COMMAND knomi-tests)

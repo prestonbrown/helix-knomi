@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Desktop simulator. Interactive (SDL window, 2x zoom) or headless (renders frames to PPM
+// files at a fixed frame rate, for videos and stills).
+//
+//   knomi-sim                                   # SDL window, looping tour
+//   knomi-sim --headless --out DIR --seconds 40 # tour frames at 30 fps
+//   knomi-sim --headless --out DIR --still printing --progress 0.47
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <string>
+#include <thread>
+
+#include "face.h"
+#include "face_state.h"
+#include "lvgl.h"
+#include "scenario.h"
+
+using namespace knomi;
+
+namespace {
+
+constexpr int kSize = 240;
+uint16_t g_fb[kSize * kSize];
+uint8_t g_mask_buf[kSize * kSize * 4];
+
+void headless_flush(lv_display_t* d, const lv_area_t*, uint8_t*) { lv_display_flush_ready(d); }
+
+// Black outside the 240px circle, with a one-pixel soft edge, on the top layer.
+void add_round_mask() {
+    lv_obj_t* c = lv_canvas_create(lv_layer_top());
+    lv_canvas_set_buffer(c, g_mask_buf, kSize, kSize, LV_COLOR_FORMAT_ARGB8888);
+    for (int y = 0; y < kSize; y++) {
+        for (int x = 0; x < kSize; x++) {
+            const float dx = x + 0.5f - kSize / 2.0f, dy = y + 0.5f - kSize / 2.0f;
+            const float d = std::sqrt(dx * dx + dy * dy) - kSize / 2.0f;
+            const float a = d <= -1.0f ? 0.0f : (d >= 0.0f ? 1.0f : d + 1.0f);
+            uint8_t* p = &g_mask_buf[(y * kSize + x) * 4];
+            p[0] = p[1] = p[2] = 0;
+            p[3] = static_cast<uint8_t>(a * 255.0f);
+        }
+    }
+    lv_obj_invalidate(c);
+}
+
+void write_ppm(const char* path) {
+    FILE* f = std::fopen(path, "wb");
+    if (!f) { std::perror(path); std::exit(1); }
+    std::fprintf(f, "P6\n%d %d\n255\n", kSize, kSize);
+    for (int i = 0; i < kSize * kSize; i++) {
+        const uint16_t c = g_fb[i];
+        const uint8_t rgb[3] = {static_cast<uint8_t>(((c >> 11) & 0x1F) * 255 / 31),
+                                static_cast<uint8_t>(((c >> 5) & 0x3F) * 255 / 63),
+                                static_cast<uint8_t>((c & 0x1F) * 255 / 31)};
+        std::fwrite(rgb, 1, 3, f);
+    }
+    std::fclose(f);
+}
+
+std::string clock_text() {
+    const std::time_t now = std::time(nullptr);
+    char b[8];
+    std::strftime(b, sizeof b, "%H:%M", std::localtime(&now));
+    return b;
+}
+
+const char* arg(int argc, char** argv, const char* name, const char* def) {
+    for (int i = 1; i + 1 < argc; i++) if (!std::strcmp(argv[i], name)) return argv[i + 1];
+    return def;
+}
+bool flag(int argc, char** argv, const char* name) {
+    for (int i = 1; i < argc; i++) if (!std::strcmp(argv[i], name)) return true;
+    return false;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const bool headless = flag(argc, argv, "--headless");
+    const char* out_dir = arg(argc, argv, "--out", ".");
+    const float seconds = std::strtof(arg(argc, argv, "--seconds", "40"), nullptr);
+    const char* still_name = arg(argc, argv, "--still", nullptr);
+    const float progress = std::strtof(arg(argc, argv, "--progress", "0.47"), nullptr);
+    const float fps = 30.0f;
+
+    lv_init();
+    lv_display_t* disp = nullptr;
+    if (headless) {
+        disp = lv_display_create(kSize, kSize);
+        lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
+        lv_display_set_buffers(disp, g_fb, nullptr, sizeof g_fb, LV_DISPLAY_RENDER_MODE_DIRECT);
+        lv_display_set_flush_cb(disp, headless_flush);
+    } else {
+#ifdef KNOMI_SIM_SDL
+        disp = lv_sdl_window_create(kSize, kSize);
+        lv_sdl_window_set_zoom(disp, 2);
+        lv_sdl_window_set_title(disp, "helix-knomi");
+#else
+        std::fprintf(stderr, "built without SDL; use --headless\n");
+        return 2;
+#endif
+    }
+
+    auto face = make_comet_face();
+    face->build(lv_screen_active());
+    add_round_mask();
+
+    FaceStateConfig cfg;
+    cfg.done_hold_s = 5.0f;  // the tour can't wait ten minutes
+    FaceStateMachine machine(cfg);
+
+    PrinterSnapshot frozen;
+    float frozen_done_age = 0.0f;
+    if (still_name && !sim::still(still_name, progress, &frozen, &frozen_done_age)) {
+        std::fprintf(stderr, "unknown state '%s'\n", still_name);
+        return 2;
+    }
+
+    const float dt = 1.0f / fps;
+    const int frames = still_name ? static_cast<int>(fps * 4.0f) : static_cast<int>(seconds * fps);
+    auto wall_start = std::chrono::steady_clock::now();
+    for (int i = 0; headless ? i < frames : true; i++) {
+        const float t = i * dt;
+        FaceModel m;
+        m.now_s = t;
+        m.snap = still_name ? frozen : sim::tour(t);
+        m.state = machine.update(m.snap, t);
+        m.state_age_s = still_name ? frozen_done_age + t : t - machine.state_since_s();
+        m.clock_text = clock_text();
+        face->tick(m, dt);
+
+        lv_tick_inc(static_cast<uint32_t>(dt * 1000.0f));
+        lv_timer_handler();
+        if (headless) {
+            lv_refr_now(disp);
+            if (!still_name || i == frames - 1) {
+                char path[512];
+                if (still_name) std::snprintf(path, sizeof path, "%s/%s.ppm", out_dir, still_name);
+                else std::snprintf(path, sizeof path, "%s/f%05d.ppm", out_dir, i);
+                write_ppm(path);
+            }
+        } else {
+            std::this_thread::sleep_until(wall_start + std::chrono::microseconds(static_cast<long>((i + 1) * dt * 1e6)));
+        }
+    }
+    return 0;
+}

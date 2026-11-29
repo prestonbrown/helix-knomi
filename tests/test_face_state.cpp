@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <cmath>
+
+#include "check.h"
+#include "face_state.h"
+
+using namespace knomi;
+
+namespace {
+
+PrinterSnapshot ready() {
+    PrinterSnapshot s;
+    s.klippy = KlippyState::Ready;
+    s.nozzle = s.bed = 24.0f;
+    return s;
+}
+
+PrinterSnapshot printing(float progress) {
+    PrinterSnapshot s = ready();
+    s.job = JobState::Printing;
+    s.progress = progress;
+    s.nozzle = s.nozzle_target = 215.0f;
+    s.bed = s.bed_target = 60.0f;
+    return s;
+}
+
+PrinterSnapshot complete(float bed) {
+    PrinterSnapshot s = printing(1.0f);
+    s.job = JobState::Complete;
+    s.nozzle_target = s.bed_target = 0.0f;
+    s.bed = bed;
+    return s;
+}
+
+}  // namespace
+
+TEST("no Moonraker, or Klippy still starting, is Offline") {
+    FaceStateMachine m;
+    PrinterSnapshot s;
+    CHECK(m.update(s, 0) == FaceState::Offline);
+    s.klippy = KlippyState::Startup;
+    CHECK(m.update(s, 1) == FaceState::Offline);
+}
+
+TEST("Klippy shutdown is Error even mid-print") {
+    FaceStateMachine m;
+    PrinterSnapshot s = printing(0.4f);
+    s.klippy = KlippyState::Shutdown;
+    CHECK(m.update(s, 0) == FaceState::Error);
+}
+
+TEST("the start macro's heat-up is Heating, the print itself is Printing") {
+    FaceStateMachine m;
+    PrinterSnapshot s = printing(0.0f);
+    s.nozzle = 150.0f;
+    CHECK(m.update(s, 0) == FaceState::Heating);
+    s.nozzle = 213.0f;  // within the 3 C margin
+    CHECK(m.update(s, 1) == FaceState::Printing);
+    s = printing(0.3f);
+    s.nozzle = 190.0f;  // a mid-print temperature change is not a heat-up
+    CHECK(m.update(s, 2) == FaceState::Printing);
+}
+
+TEST("paused is Attention") {
+    FaceStateMachine m;
+    PrinterSnapshot s = printing(0.5f);
+    s.job = JobState::Paused;
+    CHECK(m.update(s, 0) == FaceState::Attention);
+}
+
+TEST("Done holds until both the hold time has passed and the bed is cool") {
+    FaceStateConfig cfg;
+    cfg.done_hold_s = 600.0f;
+    cfg.done_bed_cool_c = 40.0f;
+    FaceStateMachine m(cfg);
+    m.update(printing(0.99f), 0);
+    CHECK(m.update(complete(60.0f), 10) == FaceState::Done);
+    CHECK(m.update(complete(35.0f), 609) == FaceState::Done);   // cool, but too soon
+    CHECK(m.update(complete(45.0f), 700) == FaceState::Done);   // late, but bed warm
+    CHECK(m.update(complete(39.0f), 701) == FaceState::Idle);
+    CHECK(m.update(complete(39.0f), 702) == FaceState::Idle);   // stays expired
+}
+
+TEST("Done survives Klipper going back to standby, and a new job ends it") {
+    FaceStateMachine m;
+    m.update(printing(0.99f), 0);
+    CHECK(m.update(complete(60.0f), 1) == FaceState::Done);
+    PrinterSnapshot standby = complete(55.0f);
+    standby.job = JobState::Standby;
+    CHECK(m.update(standby, 5) == FaceState::Done);
+    CHECK(m.update(printing(0.0f), 6) == FaceState::Printing);
+}
+
+TEST("idle preheat shows Heating, otherwise Idle") {
+    FaceStateMachine m;
+    PrinterSnapshot s = ready();
+    CHECK(m.update(s, 0) == FaceState::Idle);
+    s.bed_target = 100.0f;
+    CHECK(m.update(s, 1) == FaceState::Heating);
+}
+
+TEST("state_since_s moves only when the state changes") {
+    FaceStateMachine m;
+    m.update(printing(0.1f), 5);
+    m.update(printing(0.2f), 9);
+    CHECK(m.state_since_s() == 5.0f);
+}
+
+TEST("time left: slicer estimate early, progress-based later") {
+    PrinterSnapshot s = printing(0.02f);
+    s.print_duration_s = 30.0f;
+    s.slicer_estimate_s = 3600.0f;
+    CHECK(time_left_s(s) == 3570.0f);
+    s.progress = 0.5f;
+    s.print_duration_s = 2000.0f;
+    CHECK(std::fabs(time_left_s(s) - 2000.0f) < 0.01f);
+    PrinterSnapshot none = printing(0.0f);
+    CHECK(time_left_s(none) < 0.0f);
+}
