@@ -63,7 +63,10 @@ extern "C" void app_main() {
     // Network before anything that could fail on this board: the update page must come up
     // even if the panel code is wrong.
     hw::net_start();
-    hw::display_init();
+    if (!hw::display_init()) {
+        ESP_LOGE(kTag, "no display; staying up for the update page");
+        for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
+    }
 
     auto face = make_comet_face();
     face->build(lv_screen_active());

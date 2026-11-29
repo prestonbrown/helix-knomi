@@ -8,6 +8,7 @@
 namespace knomi::hw {
 
 // Brings up the GC9A01 and the backlight, shows color bars, and registers an LVGL display.
+// Returns nullptr (and logs why) when any step fails.
 lv_display_t* display_init();
 
 // Completed full-frame flushes per second over the last second.

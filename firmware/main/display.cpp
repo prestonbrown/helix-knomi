@@ -19,6 +19,17 @@ namespace knomi::hw {
 namespace {
 
 constexpr const char* kTag = "display";
+
+// Display setup failures must not reboot the unit: the update page is already up and has to
+// stay reachable, so a failed step logs and abandons the display instead.
+#define DISPLAY_TRY(expr)                                                        \
+    do {                                                                         \
+        const esp_err_t err_ = (expr);                                           \
+        if (err_ != ESP_OK) {                                                    \
+            ESP_LOGE(kTag, "%s failed: %s", #expr, esp_err_to_name(err_));       \
+            return nullptr;                                                      \
+        }                                                                        \
+    } while (0)
 constexpr int kSize = BOARD_LCD_SIZE;
 constexpr int kBufLines = 40;
 
@@ -52,27 +63,29 @@ void flush(lv_display_t* disp, const lv_area_t* area, uint8_t* px) {
 
 uint32_t tick_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
-void backlight_init() {
+esp_err_t backlight_init() {
     ledc_timer_config_t t = {};
     t.speed_mode = LEDC_LOW_SPEED_MODE;
     t.duty_resolution = LEDC_TIMER_10_BIT;
     t.timer_num = LEDC_TIMER_0;
     t.freq_hz = 5000;
     t.clk_cfg = LEDC_AUTO_CLK;
-    ESP_ERROR_CHECK(ledc_timer_config(&t));
+    esp_err_t err = ledc_timer_config(&t);
+    if (err != ESP_OK) return err;
     ledc_channel_config_t c = {};
     c.gpio_num = BOARD_LCD_BL;
     c.speed_mode = LEDC_LOW_SPEED_MODE;
     c.channel = LEDC_CHANNEL_0;
     c.timer_sel = LEDC_TIMER_0;
     c.duty = 1023;
-    ESP_ERROR_CHECK(ledc_channel_config(&c));
+    return ledc_channel_config(&c);
 }
 
 void color_bars() {
     static const uint16_t kColors[] = {0xFFFF, 0xFFE0, 0x07FF, 0x07E0, 0xF81F, 0xF800, 0x001F, 0x0000};
     const int band = kSize / 8;
     uint16_t* line = static_cast<uint16_t*>(heap_caps_malloc(kSize * band * 2, MALLOC_CAP_DMA));
+    if (!line) return;
     for (int b = 0; b < 8; b++) {
         const uint16_t c = static_cast<uint16_t>((kColors[b] >> 8) | (kColors[b] << 8));
         for (int i = 0; i < kSize * band; i++) line[i] = c;
@@ -87,7 +100,7 @@ void color_bars() {
 float display_fps() { return g_fps; }
 
 lv_display_t* display_init() {
-    backlight_init();
+    DISPLAY_TRY(backlight_init());
 
     spi_bus_config_t bus = {};
     bus.mosi_io_num = BOARD_LCD_MOSI;
@@ -96,7 +109,7 @@ lv_display_t* display_init() {
     bus.quadwp_io_num = -1;
     bus.quadhd_io_num = -1;
     bus.max_transfer_sz = kSize * kBufLines * 2;
-    ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO));
+    DISPLAY_TRY(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO));
 
     lv_init();
     lv_tick_set_cb(tick_ms);
@@ -113,18 +126,18 @@ lv_display_t* display_init() {
     io_cfg.trans_queue_depth = 10;
     io_cfg.on_color_trans_done = on_color_done;
     io_cfg.user_ctx = disp;
-    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(static_cast<esp_lcd_spi_bus_handle_t>(SPI2_HOST), &io_cfg, &io));
+    DISPLAY_TRY(esp_lcd_new_panel_io_spi(static_cast<esp_lcd_spi_bus_handle_t>(SPI2_HOST), &io_cfg, &io));
 
     esp_lcd_panel_dev_config_t panel_cfg = {};
     panel_cfg.reset_gpio_num = BOARD_LCD_RST;
     panel_cfg.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR;
     panel_cfg.bits_per_pixel = 16;
-    ESP_ERROR_CHECK(esp_lcd_new_panel_gc9a01(io, &panel_cfg, &g_panel));
-    ESP_ERROR_CHECK(esp_lcd_panel_reset(g_panel));
-    ESP_ERROR_CHECK(esp_lcd_panel_init(g_panel));
-    ESP_ERROR_CHECK(esp_lcd_panel_invert_color(g_panel, true));
-    ESP_ERROR_CHECK(esp_lcd_panel_mirror(g_panel, true, false));
-    ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(g_panel, true));
+    DISPLAY_TRY(esp_lcd_new_panel_gc9a01(io, &panel_cfg, &g_panel));
+    DISPLAY_TRY(esp_lcd_panel_reset(g_panel));
+    DISPLAY_TRY(esp_lcd_panel_init(g_panel));
+    DISPLAY_TRY(esp_lcd_panel_invert_color(g_panel, true));
+    DISPLAY_TRY(esp_lcd_panel_mirror(g_panel, true, false));
+    DISPLAY_TRY(esp_lcd_panel_disp_on_off(g_panel, true));
 
     // Bars top to bottom: white, yellow, cyan, green, magenta, red, blue, black. A swapped
     // order or wrong colors on the device means the RGB order or inversion above is wrong.
@@ -137,6 +150,10 @@ lv_display_t* display_init() {
     const size_t buf_bytes = kSize * kBufLines * 2;
     void* b1 = heap_caps_malloc(buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     void* b2 = heap_caps_malloc(buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!b1 || !b2) {
+        ESP_LOGE(kTag, "no DMA memory for draw buffers");
+        return nullptr;
+    }
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(disp, b1, b2, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flush);
