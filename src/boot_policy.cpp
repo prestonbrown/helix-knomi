@@ -37,7 +37,8 @@ BootDecision decide_boot(const GuardState& s, ResetKind kind, bool can_roll_back
 }
 
 bool should_confirm(float uptime_s, bool has_station_ip, bool saw_traffic) {
-    return uptime_s >= kConfirmAfterS && has_station_ip && saw_traffic;
+    if (!has_station_ip) return false;
+    return (uptime_s >= kConfirmAfterS && saw_traffic) || uptime_s >= kConfirmQuietAfterS;
 }
 
 }  // namespace knomi

@@ -35,13 +35,16 @@ struct BootDecision {
 constexpr uint8_t kMaxPendingBoots = 3;
 constexpr uint8_t kSafeModeCrashes = 3;
 constexpr float kConfirmAfterS = 90.0f;
+// A unit nobody talks to (no printer set, no browser) still confirms after this long on WiFi.
+constexpr float kConfirmQuietAfterS = 600.0f;
 constexpr float kCleanRunS = 300.0f;  // a confirmed image's crash streak clears after this
 
 // `can_roll_back`: the previous slot holds an image the guard could select.
 BootDecision decide_boot(const GuardState& s, ResetKind kind, bool can_roll_back);
 
 // A pending image is healthy once it has run kConfirmAfterS with a station address and has
-// talked to something: an HTTP client or Moonraker.
+// talked to something (an HTTP client or Moonraker), or has run kConfirmQuietAfterS with a
+// station address alone.
 bool should_confirm(float uptime_s, bool has_station_ip, bool saw_traffic);
 
 }  // namespace knomi

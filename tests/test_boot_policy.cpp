@@ -80,5 +80,7 @@ TEST("confirmation needs the runtime, a station address and traffic") {
     CHECK(should_confirm(kConfirmAfterS, true, true));
     CHECK(!should_confirm(kConfirmAfterS - 1.0f, true, true));
     CHECK(!should_confirm(kConfirmAfterS + 600.0f, false, true));
-    CHECK(!should_confirm(kConfirmAfterS + 600.0f, true, false));
+    CHECK(!should_confirm(kConfirmQuietAfterS - 1.0f, true, false));
+    CHECK(should_confirm(kConfirmQuietAfterS, true, false));
+    CHECK(!should_confirm(kConfirmQuietAfterS, false, false));
 }
