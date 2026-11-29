@@ -42,8 +42,18 @@ every six hours the unit fetches `https://releases.helixscreen.org/knomi/<channe
 (`stable` or `beta`, the `channel` setting) and compares it to the running version. It never
 installs by itself: the Firmware update section of `/settings` shows the latest version and notes,
 and its Install button streams the image into the other slot, checks size and SHA-256, arms the
-boot guard, selects the slot and restarts. Installs are refused while the printer is printing or
-paused. The raw `POST /update` upload still works.
+boot guard, selects the slot and restarts. Release installs are refused while the printer is
+printing or paused. The raw `POST /update` upload from `/` is never refused that way, so a unit
+whose printer state is wrong can still be recovered.
+
+The boot guard (`src/boot_policy.h`) stands in for the rollback BTT's bootloader lacks. A new
+image is pending until it has served a web page and run 90 s, or run 10 minutes on WiFi. Three
+crash or power-cycle boots of a pending image, or eight restarts it made by itself, go back to
+the previous slot; an image installed from the stock firmware gets the stock slot as its way
+back. A confirmed image that crashes on three boots in a row starts in safe mode: WiFi, `/`,
+`/status`, `/update`, `/wifi` and `/api/restart` only, with the display off. Restarting from
+`/` or installing leaves it, and so does a power cycle after five clean minutes. If safe mode
+crashes on three more boots, the unit goes back to the previous slot.
 
 | Endpoint | |
 |---|---|

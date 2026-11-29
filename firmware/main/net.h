@@ -3,14 +3,17 @@
 
 #include <string>
 
+#include "boot_guard.h"
 #include "esp_http_server.h"
 
 namespace knomi::hw {
 
 // Joins WiFi with the credentials esp_wifi already has in NVS, or ours; without either,
 // opens an access point with a setup page. Starts the HTTP server (status, WiFi setup,
-// firmware update) either way, so a unit can always be updated over the air.
-void net_start();
+// firmware update) either way, so a unit can always be updated over the air. In `safe_mode`
+// the server keeps only the update page, status, WiFi credentials and restart, and the
+// access point runs without its captive DNS.
+void net_start(bool safe_mode);
 
 // True while the setup access point is up.
 bool net_ap_mode();
@@ -23,7 +26,8 @@ bool net_join(const std::string& ssid, const std::string& pass);
 std::string net_join_state();
 std::string net_sta_ip();
 
-void net_restart_soon();
+// Restarts after a short delay, from its own task so a reply can reach the browser first.
+void net_restart_soon(Restart kind);
 
 // httpd_req_recv that rides out up to three receive timeouts in a row, then gives up so a
 // stalled client cannot hold the one server task. Returns what httpd_req_recv returned.
