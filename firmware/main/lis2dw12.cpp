@@ -7,6 +7,8 @@
 // address is 0x19 with SA0 high, 0x18 with SA0 low.
 #include "lis2dw12.h"
 
+#include <mutex>
+
 #include <atomic>
 #include <cstring>
 
@@ -63,6 +65,22 @@ AxisMap current_map() {
     return m;
 }
 
+std::mutex g_peak_mu;
+AccelPeaks g_peaks;
+
+void widen(float v, float* lo, float* hi) {
+    if (v < *lo) *lo = v;
+    if (v > *hi) *hi = v;
+}
+
+void record_peaks(const AccelReading& r) {
+    std::lock_guard<std::mutex> l(g_peak_mu);
+    for (int i = 0; i < 3; i++) widen(r.raw_g[i], &g_peaks.raw_min[i], &g_peaks.raw_max[i]);
+    widen(r.horizontal_g, &g_peaks.h_min, &g_peaks.h_max);
+    widen(r.vertical_g, &g_peaks.v_min, &g_peaks.v_max);
+    g_peaks.samples++;
+}
+
 void sampling_task(void*) {
     AccelFilter filter;
     int64_t last_us = esp_timer_get_time();
@@ -93,6 +111,7 @@ void sampling_task(void*) {
         r.t_us = now;
         r.seq = ++seq;
         publish(r);
+        record_peaks(r);
     }
 }
 
@@ -150,6 +169,13 @@ bool lis2dw12_start(AccelRange range) {
 }
 
 bool lis2dw12_running() { return g_running; }
+
+AccelPeaks lis2dw12_take_peaks() {
+    std::lock_guard<std::mutex> l(g_peak_mu);
+    const AccelPeaks out = g_peaks;
+    g_peaks = AccelPeaks{};
+    return out;
+}
 
 bool lis2dw12_latest(AccelReading* out) {
     for (int tries = 0; tries < 4; ++tries) {

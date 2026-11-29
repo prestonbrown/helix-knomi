@@ -28,6 +28,15 @@ bool lis2dw12_running();
 // Copies the latest sample. False until the first sample arrives.
 bool lis2dw12_latest(AccelReading* out);
 
+// The extremes of every sample since the previous call, which then starts a new window:
+// a move's acceleration lasts tens of milliseconds, far shorter than any polling interval.
+struct AccelPeaks {
+    float raw_min[3] = {9, 9, 9}, raw_max[3] = {-9, -9, -9};
+    float h_min = 9, h_max = -9, v_min = 9, v_max = -9;
+    uint32_t samples = 0;
+};
+AccelPeaks lis2dw12_take_peaks();
+
 // Which raw axes the face sees as its horizontal and vertical, and their signs. Takes
 // effect on the next sample.
 void lis2dw12_set_mapping(const AxisMap& map);

@@ -3,7 +3,9 @@
 
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <utility>
 
 #include "captive_dns.h"
 #include "boot_guard.h"
@@ -22,6 +24,7 @@
 #include "freertos/task.h"
 #include "mdns.h"
 #include "nvs.h"
+#include "lis2dw12.h"
 #include "updater.h"
 #include "web_settings.h"
 
@@ -306,6 +309,52 @@ esp_err_t post_wifi(httpd_req_t* r) {
     return ESP_OK;
 }
 
+// The current frame as a 24-bit BMP, bottom row first.
+esp_err_t get_screenshot(httpd_req_t* r) {
+    const int n = display_size();
+    const uint32_t row = static_cast<uint32_t>(n * 3), size = 54 + row * n;
+    uint8_t h[54] = {'B', 'M'};
+    auto put32 = [&](int at, uint32_t v) { for (int i = 0; i < 4; i++) h[at + i] = static_cast<uint8_t>(v >> (8 * i)); };
+    put32(2, size);
+    put32(10, 54);
+    put32(14, 40);
+    put32(18, n);
+    put32(22, n);
+    h[26] = 1;
+    h[28] = 24;
+    put32(34, row * n);
+    std::unique_ptr<uint8_t[]> line(new uint8_t[row]);
+    static std::mutex capture_mu;
+    std::lock_guard<std::mutex> capture_lock(capture_mu);
+    if (!display_capture()) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "no frame");
+    httpd_resp_set_type(r, "image/bmp");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    if (httpd_resp_send_chunk(r, reinterpret_cast<char*>(h), sizeof h) != ESP_OK) return ESP_FAIL;
+    for (int y = n - 1; y >= 0; y--) {
+        display_capture_row(y, line.get());
+        for (int x = 0; x < n; x++) std::swap(line[3 * x], line[3 * x + 2]);  // BMP stores B, G, R
+        if (httpd_resp_send_chunk(r, reinterpret_cast<char*>(line.get()), row) != ESP_OK) return ESP_FAIL;
+    }
+    return httpd_resp_send_chunk(r, nullptr, 0);
+}
+
+esp_err_t get_accel(httpd_req_t* r) {
+    AccelReading a;
+    if (!lis2dw12_running() || !lis2dw12_latest(&a)) return httpd_resp_send_err(r, HTTPD_404_NOT_FOUND, "no accelerometer");
+    const AccelPeaks p = lis2dw12_take_peaks();
+    char body[480];
+    std::snprintf(body, sizeof body,
+                  "{\"raw_g\":[%.3f,%.3f,%.3f],\"horizontal_g\":%.3f,\"vertical_g\":%.3f,\"seq\":%lu,\"t_us\":%lld,"
+                  "\"peaks\":{\"samples\":%lu,\"raw_min\":[%.3f,%.3f,%.3f],\"raw_max\":[%.3f,%.3f,%.3f],"
+                  "\"h\":[%.3f,%.3f],\"v\":[%.3f,%.3f]}}",
+                  a.raw_g[0], a.raw_g[1], a.raw_g[2], a.horizontal_g, a.vertical_g,
+                  static_cast<unsigned long>(a.seq), static_cast<long long>(a.t_us),
+                  static_cast<unsigned long>(p.samples), p.raw_min[0], p.raw_min[1], p.raw_min[2],
+                  p.raw_max[0], p.raw_max[1], p.raw_max[2], p.h_min, p.h_max, p.v_min, p.v_max);
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, body);
+}
+
 void start_http() {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.recv_wait_timeout = 30;
@@ -317,6 +366,8 @@ void start_http() {
     const httpd_uri_t uris[] = {
         {"/", HTTP_GET, get_root, nullptr},
         {"/status", HTTP_GET, get_status, nullptr},
+        {"/screenshot", HTTP_GET, get_screenshot, nullptr},
+        {"/accel", HTTP_GET, get_accel, nullptr},
         {"/update", HTTP_POST, post_update, nullptr},
         {"/wifi", HTTP_POST, post_wifi, nullptr},
         {"/api/restart", HTTP_POST, post_api_restart, nullptr},

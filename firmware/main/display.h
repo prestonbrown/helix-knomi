@@ -14,6 +14,13 @@ lv_display_t* display_init();
 // Backlight level in percent (0..100).
 void display_set_brightness(int percent);
 
+// Copies the last whole frame sent to the panel, waiting at most 250 ms for the current one
+// to finish. False when frame copies are unavailable. Not reentrant: one caller at a time.
+bool display_capture();
+// One row of the captured frame as 8-bit R, G, B triples (display_size() of them).
+bool display_capture_row(int y, uint8_t* rgb);
+int display_size();
+
 // Completed full-frame flushes per second over the last second.
 float display_fps();
 

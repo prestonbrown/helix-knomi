@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "display.h"
 
+#include <atomic>
+#include <cstring>
 #include <initializer_list>
 
 #include "board.h"
@@ -14,6 +16,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 namespace knomi::hw {
@@ -43,6 +46,14 @@ int64_t g_refr_start = 0, g_wait_start = 0;
 uint64_t g_refr_px = 0;
 int64_t g_fps_window_start = 0;
 uint32_t g_fps_window_frames = 0;
+// A copy of every flushed pixel in LVGL's coordinates and byte order, for /screenshot: the
+// panel itself cannot be read back.
+uint8_t* g_shadow = nullptr;
+// A whole-frame copy of the shadow, taken between frames on request so a capture never mixes
+// two frames.
+uint8_t* g_capture = nullptr;
+std::atomic<bool> g_capture_wanted{false};
+SemaphoreHandle_t g_capture_done = nullptr;
 
 bool on_color_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void* user) {
     lv_display_flush_ready(static_cast<lv_display_t*>(user));
@@ -72,9 +83,18 @@ void on_refr_event(lv_event_t* e) {
 void flush(lv_display_t* disp, const lv_area_t* area, uint8_t* px) {
     const int64_t t0 = esp_timer_get_time();
     esp_lcd_panel_draw_bitmap(g_panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, px);
+    if (g_shadow) {
+        const int w = (area->x2 - area->x1 + 1) * 2;
+        for (int y = area->y1; y <= area->y2; y++)
+            std::memcpy(g_shadow + (y * kSize + area->x1) * 2, px + (y - area->y1) * w, w);
+    }
     g_refr_px += lv_area_get_size(area);
     g_totals.flush_us += esp_timer_get_time() - t0;
     if (lv_display_flush_is_last(disp)) {
+        if (g_capture_wanted.exchange(false)) {
+            std::memcpy(g_capture, g_shadow, kSize * kSize * 2);
+            xSemaphoreGive(g_capture_done);
+        }
         g_frames = g_frames + 1;
         const int64_t now = esp_timer_get_time();
         if (g_fps_window_start == 0) g_fps_window_start = now;
@@ -124,6 +144,30 @@ void color_bars() {
 }  // namespace
 
 float display_fps() { return g_fps; }
+
+bool display_capture() {
+    if (!g_shadow || !g_capture) return false;
+    xSemaphoreTake(g_capture_done, 0);
+    g_capture_wanted = true;
+    // A screen with nothing animating flushes nothing; it is not changing, so copy it as is.
+    if (xSemaphoreTake(g_capture_done, pdMS_TO_TICKS(250)) != pdTRUE && g_capture_wanted.exchange(false))
+        std::memcpy(g_capture, g_shadow, kSize * kSize * 2);
+    return true;
+}
+
+bool display_capture_row(int y, uint8_t* rgb) {
+    if (!g_capture || y < 0 || y >= kSize) return false;
+    const uint8_t* src = g_capture + y * kSize * 2;
+    for (int x = 0; x < kSize; x++) {
+        const uint16_t c = static_cast<uint16_t>((src[2 * x] << 8) | src[2 * x + 1]);
+        rgb[3 * x + 0] = static_cast<uint8_t>(((c >> 11) & 0x1F) * 255 / 31);
+        rgb[3 * x + 1] = static_cast<uint8_t>(((c >> 5) & 0x3F) * 255 / 63);
+        rgb[3 * x + 2] = static_cast<uint8_t>((c & 0x1F) * 255 / 31);
+    }
+    return true;
+}
+
+int display_size() { return kSize; }
 
 FrameTotals display_totals() { return g_totals; }
 
@@ -193,6 +237,9 @@ lv_display_t* display_init() {
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
     lv_display_set_buffers(disp, b1, b2, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flush);
+    g_shadow = static_cast<uint8_t*>(heap_caps_calloc(kSize * kSize, 2, MALLOC_CAP_SPIRAM));
+    g_capture = static_cast<uint8_t*>(heap_caps_calloc(kSize * kSize, 2, MALLOC_CAP_SPIRAM));
+    g_capture_done = xSemaphoreCreateBinary();
     for (lv_event_code_t c : {LV_EVENT_REFR_START, LV_EVENT_REFR_READY, LV_EVENT_FLUSH_WAIT_START,
                               LV_EVENT_FLUSH_WAIT_FINISH})
         lv_display_add_event_cb(disp, on_refr_event, c, nullptr);
