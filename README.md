@@ -4,6 +4,35 @@ Glanceable print-status companion firmware for the BigTreeTech KNOMI 2, for Klip
 running Moonraker. Readable from across the room; colors match HelixScreen's theme when both
 are installed. Design: [docs/DESIGN.md](docs/DESIGN.md).
 
+![Comet and Slosh faces](docs/img/knomi-faces.png)
+
+Two faces: **Comet**, a progress ring around one big number, and **Slosh**, which fills like a
+tank as the print goes and sloshes with the toolhead (it reads the KNOMI 2's accelerometer).
+Idle shows a clock and rotating screensavers. You never need to touch it: setup and settings
+are web pages you open on your phone. Works with any Klipper + Moonraker printer; HelixScreen
+is not required.
+
+## Install
+
+KNOMI 2 only for now. You need the KNOMI on your WiFi with BTT's stock firmware, and no USB
+cable.
+
+1. Download the firmware from the
+   [latest release](https://github.com/prestonbrown/helix-knomi/releases/latest)
+   (`helix-knomi-knomi2.bin`).
+2. Open the KNOMI's address in a browser (`http://knomi.local`, or its IP from your router)
+   and upload the file on the stock **Update FW** page as firmware. Never upload it as the
+   filesystem: that area holds BTT's animations, and helix-knomi leaves it alone.
+3. The KNOMI restarts into helix-knomi, normally at the same address. If it can't join your
+   WiFi it opens a `helix-knomi-XXXX` access point instead; join it from your phone and the
+   setup page opens.
+4. Open `http://<address>/settings`, pick your printer from the list (or type its address)
+   and choose a face.
+
+Later updates show up in the Firmware update section of `/settings` and install only when you
+click Install, never during a print. To go back to stock, upload BTT's `knomi2_firmware.bin`
+on the helix-knomi page at `http://<address>/`.
+
 ## Desktop simulator
 
 ```bash
