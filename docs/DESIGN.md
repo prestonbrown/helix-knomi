@@ -174,7 +174,7 @@ on connect, on `notify_klippy_ready`, and every 60 seconds. The contract is docu
 repos; `version` lets either side evolve it.
 
 HelixScreen side: one writer hooked to theme changes, fed from `ThemePalette`
-(`include/theme_manager.h`). Tracked as a HelixScreen issue.
+(`include/theme_manager.h`). Tracked as prestonbrown/helixscreen#2216.
 
 ## Setup (touch allowed here)
 
