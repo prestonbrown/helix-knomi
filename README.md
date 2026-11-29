@@ -59,8 +59,9 @@ stock firmware. You don't need a USB cable.
 3. The KNOMI restarts into helix-knomi, normally at the same address. If it can't join your
    WiFi it opens a `helix-knomi-XXXX` access point instead. Join it from your phone and the
    setup page opens.
-4. Open `http://<address>/settings`, enter your printer's address (or pick it from the list
-   if it shows up there), choose a face, and press Save.
+4. Open `http://<address>/settings`, tap your printer in the list (or type its address),
+   choose a face, and press Save. The KNOMI searches the network right after it starts, so
+   give it about a minute before you open the page.
 
 <img src="docs/img/settings-phone.png" width="260" alt="The settings page on a phone">
 
@@ -136,7 +137,7 @@ The KNOMI serves these on port 80.
 | `GET /` , `GET /status` | Status page and firmware upload; plain-text status with a per-state frame-time table |
 | `POST /update` | Raw image upload into the other slot |
 | `GET/POST /api/settings` | JSON; POST takes any subset of keys and replies with the stored values |
-| `GET /api/discover` | Moonraker instances found on the network |
+| `GET /api/discover` | `{"scanning","probed","total","printers":[...]}`: Moonraker instances found so far, from mDNS and a sweep of port 7125 across the local /24 that runs after boot. `?scan=1` starts another sweep |
 | `GET /api/wifi/scan`, `POST /api/wifi/join`, `GET /api/wifi/state`, `POST /api/restart` | Setup flow |
 | `GET /api/update` | `{"current","latest","available","notes","channel","state","progress","error","printing"}` |
 | `POST /api/update/check`, `POST /api/update/install` | Queue a check, or an install of the version the last check found |
