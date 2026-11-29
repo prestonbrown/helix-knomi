@@ -15,10 +15,17 @@ enum class FaceState { Offline, Error, Attention, Heating, Printing, Done, Idle 
 
 const char* to_string(FaceState s);
 
+// How close to its target a heater counts as there.
+constexpr float kAtTempMarginC = 3.0f;
+
+// True when at least one heater has a target and every heater with one is within
+// kAtTempMarginC of it.
+bool at_temperature(const PrinterSnapshot& s);
+
 struct FaceStateConfig {
     float done_hold_s = 600.0f;       // Done stays at least this long...
     float done_bed_cool_c = 40.0f;    // ...and until the bed is below this
-    float heating_margin_c = 3.0f;    // a heater this far under its target is still heating
+    float heating_margin_c = kAtTempMarginC;  // a heater this far under its target is still heating
 };
 
 class FaceStateMachine {

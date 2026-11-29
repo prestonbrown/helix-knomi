@@ -59,6 +59,27 @@ const $=id=>document.getElementById(id);
 function api(path,body){return fetch(path,body===undefined?{}:{method:'POST',
 headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json())}
 function say(id,text,bad){const e=$(id);e.textContent=text;e.className='msg'+(bad?' err':'')}
+// The phone's time zone as a POSIX TZ string (what the firmware's clock takes), worked out
+// from the browser: the two UTC offsets of the year and the instants it switches between them.
+// tests/test_posix_tz.py checks it against tzdata.
+/*tz-begin*/
+function posixTz(){const off=d=>-d.getTimezoneOffset(),y=new Date().getFullYear(),
+jan=new Date(y,0,1),jul=new Date(y,6,1),std=Math.min(off(jan),off(jul)),dst=Math.max(off(jan),off(jul));
+const nm=(d,fb)=>{try{const n=new Intl.DateTimeFormat('en-US',{timeZoneName:'short'}).formatToParts(d)
+.find(p=>p.type=='timeZoneName').value;return /^[A-Za-z]{3,6}$/.test(n)?n:fb}catch(e){return fb}};
+const hm=m=>{const a=Math.abs(m);return Math.floor(a/60)+(a%60?':'+String(a%60).padStart(2,'0'):'')};
+const po=m=>(m>0?'-':'')+hm(m);
+let tz=nm(off(jan)==std?jan:jul,'STD')+po(std);if(std==dst)return tz;
+const edge=(a,b)=>{let lo=a.getTime(),hi=b.getTime();const o=off(a);
+while(hi-lo>1000){const mid=Math.floor((lo+hi)/2);if(off(new Date(mid))==o)lo=mid;else hi=mid}return hi};
+const t1=edge(jan,jul),t2=edge(jul,new Date(y+1,0,1));
+const into=off(new Date(t1))==dst?t1:t2,outof=into==t1?t2:t1;
+const rule=(t,before)=>{const w=new Date(Math.floor((t+before*60000)/60000)*60000);
+const day=w.getUTCDate(),mon=w.getUTCMonth()+1,dim=new Date(Date.UTC(w.getUTCFullYear(),mon,0)).getUTCDate();
+const min=w.getUTCHours()*60+w.getUTCMinutes();
+return ',M'+mon+'.'+(day+7>dim?5:Math.ceil(day/7))+'.'+w.getUTCDay()+(min==120?'':'/'+hm(min))};
+return tz+nm(off(jan)==dst?jan:jul,'DST')+(dst-std==60?'':po(dst))+rule(into,std)+rule(outof,dst)}
+/*tz-end*/
 function esc(t){const d=document.createElement('div');d.textContent=t;return d.innerHTML}
 function discover(){say('dmsg','Looking for printers...');dpoll('?scan=1')}
 function dpoll(q){api('/api/discover'+(q||'')).then(d=>{const a=d.printers;
@@ -91,6 +112,8 @@ const char kSettingsBody[] = R"HTML(<h1>helix-knomi settings</h1>
 <label for=hold>Keep the finished-print display for (minutes)</label>
 <input id=hold type=number min=1 max=720>
 <label for=tz>Time zone (POSIX TZ)</label><input id=tz list=tzl autocapitalize=off>
+<button class=alt type=button onclick="tz.value=posixTz();say('tzmsg','From this phone. Press Save to keep it.')">Use this phone's time zone</button>
+<div id=tzmsg class=msg></div>
 <datalist id=tzl><option>UTC0<option>EST5EDT,M3.2.0,M11.1.0<option>CST6CDT,M3.2.0,M11.1.0
 <option>MST7MDT,M3.2.0,M11.1.0<option>PST8PDT,M3.2.0,M11.1.0<option>GMT0BST,M3.5.0/1,M10.5.0
 <option>CET-1CEST,M3.5.0,M10.5.0/3<option>AEST-10AEDT,M10.1.0,M4.1.0/3</datalist>
@@ -104,10 +127,15 @@ const char kSettingsBody[] = R"HTML(<h1>helix-knomi settings</h1>
 <button id=uinstb class=hide onclick=uinstall()>Install</button>
 <script>
 function fill(s){host.value=s.mr_host;port.value=s.mr_port;face.value=s.face;colors.value=s.colors;
-bright.value=s.brightness;bv.textContent=s.brightness;saver.value=s.saver;hold.value=s.done_hold_min;tz.value=s.tz;chan.value=s.channel}
-function save(){say('smsg','Saving...');api('/api/settings',{mr_host:host.value,mr_port:+port.value,
+bright.value=s.brightness;bv.textContent=s.brightness;saver.value=s.saver;hold.value=s.done_hold_min;tz.value=s.tz;chan.value=s.channel;
+window.cur=s;if(s.tz=='UTC0'&&posixTz()!='UTC0'){tz.value=posixTz();say('tzmsg','From this phone. Press Save to keep it.')}}
+// Sends only what changed here, so a value changed elsewhere since the page loaded (a swipe
+// on the screen, say) is not put back.
+function save(){say('smsg','Saving...');const all={mr_host:host.value,mr_port:+port.value,
 face:face.value,colors:colors.value,brightness:+bright.value,saver:saver.value,
-done_hold_min:+hold.value,tz:tz.value,channel:chan.value}).then(s=>{if(s.error)say('smsg',s.error,1);else{fill(s);say('smsg','Saved.')}})
+done_hold_min:+hold.value,tz:tz.value,channel:chan.value},ch={};
+for(const k in all)if(!window.cur||all[k]!==window.cur[k])ch[k]=all[k];
+api('/api/settings',ch).then(s=>{if(s.error)say('smsg',s.error,1);else{fill(s);say('smsg','Saved.')}})
 .catch(e=>say('smsg','Failed: '+e,1))}
 function urender(u){uc.textContent=u.current;ul.textContent=u.latest||'not checked';
 const busy=['checking','downloading','verifying','installing'].indexOf(u.state)>=0;
@@ -158,7 +186,7 @@ if(s.join=='ok'){say('wmsg','Connected ('+s.ip+').');$('s2').className='';discov
 if(s.join=='failed'||n>25)return say('wmsg','Could not connect. Check the name and password.',1);
 setTimeout(()=>poll(n+1),1000)}).catch(()=>{if(n>25)return say('wmsg','Lost the unit. Rejoin its access point and reload.',1);
 setTimeout(()=>poll(n+1),1000)})}
-function finish(){say('fmsg','Saving...');api('/api/settings',{mr_host:host.value,mr_port:+port.value})
+function finish(){say('fmsg','Saving...');api('/api/settings',{mr_host:host.value,mr_port:+port.value,tz:posixTz()})
 .then(s=>{if(s.error)return say('fmsg',s.error,1);return api('/api/restart',{}).then(()=>say('fmsg',
 'Done. The unit is restarting. Reconnect your phone to your WiFi; settings are at http://'+
 window.apname+'.local'))})}

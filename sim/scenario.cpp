@@ -92,6 +92,9 @@ bool still(const char* name, float progress, PrinterSnapshot* out, float* done_a
     else if (!std::strcmp(name, "error")) { s.klippy = KlippyState::Shutdown; s.message = "MCU 'toolhead' lost contact"; }
     else if (!std::strcmp(name, "idle")) { s.job = JobState::Standby; s.nozzle_target = s.bed_target = 0.0f; s.nozzle = s.bed = 24.0f; }
     else if (!std::strcmp(name, "offline")) { s.klippy = KlippyState::Disconnected; }
+    // A preheat from the idle printer: the bed still climbing, then both heaters at target.
+    else if (!std::strcmp(name, "preheat")) { s.job = JobState::Standby; s.nozzle = s.nozzle_target = 260.0f; s.bed_target = 100.0f; s.bed = 40.0f + progress * 60.0f; }
+    else if (!std::strcmp(name, "hot")) { s.job = JobState::Standby; s.nozzle = 260.4f; s.nozzle_target = 260.0f; s.bed = 100.2f; s.bed_target = 100.0f; }
     else return false;
     *out = s;
     return true;

@@ -303,9 +303,23 @@ bool Session::apply_metadata(const void* result, const std::string& file) {
     return !(before == snap_);
 }
 
-bool Session::apply_theme(const void* root) {
+namespace {
+
+// A POSIX TZ string is short printable ASCII with no spaces; anything else is not one.
+bool plausible_tz(const char* s) {
+    const size_t n = std::strlen(s);
+    if (n == 0 || n > 63) return false;
+    for (size_t i = 0; i < n; i++)
+        if (s[i] <= ' ' || s[i] > '~' || s[i] == ';' || s[i] == '"' || s[i] == '\\') return false;
+    return true;
+}
+
+}  // namespace
+
+bool Session::apply_theme(const void* root, bool* tz_changed) {
     const cJSON* err = member(root, "error");
     std::optional<Palette> next;
+    std::string tz;
     if (err) {
         // Not found means HelixScreen never published one; any other error is transient.
         const cJSON* code = member(err, "code");
@@ -330,7 +344,11 @@ bool Session::apply_theme(const void* root) {
         slot("screen_bg", p.screen_bg);
         slot("text", p.text);
         next = p;
+        const cJSON* t = member(value, "tz");
+        if (cJSON_IsString(t) && plausible_tz(t->valuestring)) tz = t->valuestring;
     }
+    *tz_changed = tz != host_tz_;
+    host_tz_ = tz;
     const bool changed = next.has_value() != palette_.has_value() || (next && !(*next == *palette_));
     palette_ = next;
     return changed;
@@ -377,7 +395,7 @@ Changes Session::handle_response(int id, const void* root) {
             if (!failed) c.snapshot = apply_metadata(result, p.arg);
             break;
         case Kind::Theme:
-            c.palette = apply_theme(root);
+            c.palette = apply_theme(root, &c.host_tz);
             break;
         case Kind::PrinterInfo: {
             std::string host;

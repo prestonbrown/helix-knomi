@@ -36,6 +36,13 @@ bool FaceStateMachine::heating(const PrinterSnapshot& s) const {
     return nozzle || bed;
 }
 
+bool at_temperature(const PrinterSnapshot& s) {
+    const bool any = s.nozzle_target > 0.0f || s.bed_target > 0.0f;
+    const bool nozzle_ok = s.nozzle_target <= 0.0f || s.nozzle >= s.nozzle_target - kAtTempMarginC;
+    const bool bed_ok = s.bed_target <= 0.0f || s.bed >= s.bed_target - kAtTempMarginC;
+    return any && nozzle_ok && bed_ok;
+}
+
 FaceState FaceStateMachine::classify(const PrinterSnapshot& s, float now_s) {
     if (s.klippy == KlippyState::Disconnected || s.klippy == KlippyState::Startup) return FaceState::Offline;
     if (s.klippy == KlippyState::Shutdown || s.klippy == KlippyState::Error || s.job == JobState::Error) {
@@ -69,7 +76,9 @@ FaceState FaceStateMachine::classify(const PrinterSnapshot& s, float now_s) {
         if (!expired) return FaceState::Done;
         done_hold_ = false;
     }
-    return heating(s) ? FaceState::Heating : FaceState::Idle;
+    // An idle printer with a heater on shows its temperatures, at target or not: a hot
+    // nozzle is worth seeing from across the room. Turning the heaters off brings the clock.
+    return s.nozzle_target > 0.0f || s.bed_target > 0.0f ? FaceState::Heating : FaceState::Idle;
 }
 
 FaceState FaceStateMachine::update(const PrinterSnapshot& s, float now_s) {

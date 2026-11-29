@@ -146,3 +146,30 @@ TEST("time left: slicer estimate early, progress-based later") {
     PrinterSnapshot none = printing(0.0f);
     CHECK(time_left_s(none) < 0.0f);
 }
+
+TEST("a preheated idle printer stays on the temperature screen until its heaters are off") {
+    FaceStateMachine m;
+    PrinterSnapshot s = ready();
+    s.nozzle_target = 260.0f;
+    s.bed_target = 100.0f;
+    s.nozzle = 150.0f;
+    CHECK(m.update(s, 0) == FaceState::Heating);
+    s.nozzle = 260.4f;
+    s.bed = 100.2f;
+    CHECK(m.update(s, 1) == FaceState::Heating);  // at temperature, still worth showing
+    s.nozzle_target = s.bed_target = 0.0f;
+    CHECK(m.update(s, 2) == FaceState::Idle);
+}
+
+TEST("at_temperature is true once every heater with a target is within the margin") {
+    PrinterSnapshot s = ready();
+    CHECK(!at_temperature(s));  // no targets: nothing to be at
+    s.nozzle_target = 260.0f;
+    s.nozzle = 250.0f;
+    CHECK(!at_temperature(s));
+    s.nozzle = 258.0f;
+    CHECK(at_temperature(s));
+    s.bed_target = 100.0f;
+    s.bed = 60.0f;
+    CHECK(!at_temperature(s));
+}

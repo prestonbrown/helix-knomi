@@ -474,3 +474,39 @@ TEST("a latest-value slot hands over the newest value once") {
     slot.set(3);
     CHECK(slot.take(v) && v == 3);
 }
+
+TEST("a time zone in the theme entry is offered as the host's, and a bad one is ignored") {
+    Session s;
+    s.request_theme();
+    auto entry = [](const char* tz) {
+        return std::string(R"({"id":ID,"result":{"namespace":"helixscreen","key":"theme","value":{"version":1,)"
+                           R"("primary":"#ff6a00","tz":)") + tz + "}}}";
+    };
+    auto reply = [&](const std::string& json) {
+        const int id = id_for(s.take_outgoing(), "get_item");
+        std::string j = json;
+        j.replace(j.find("ID"), 2, std::to_string(id));
+        return feed(s, j.c_str());
+    };
+    Changes c = reply(entry("\"EST5EDT,M3.2.0,M11.1.0\""));
+    CHECK(c.host_tz);
+    CHECK(s.host_tz() == "EST5EDT,M3.2.0,M11.1.0");
+    s.request_theme();
+    c = reply(entry("\"EST5EDT,M3.2.0,M11.1.0\""));
+    CHECK(!c.host_tz);  // unchanged
+    s.request_theme();
+    c = reply(entry("\"has spaces; rm -rf\""));
+    CHECK(c.host_tz);
+    CHECK(s.host_tz().empty());
+    s.request_theme();
+    c = reply(entry("42"));
+    CHECK(!c.host_tz);
+    CHECK(s.host_tz().empty());
+}
+
+TEST("the old theme entry without a time zone offers none") {
+    Session s;
+    s.request_theme();
+    respond(s, id_for(s.take_outgoing(), "get_item"), "theme_ok.json");
+    CHECK(s.host_tz().empty());
+}

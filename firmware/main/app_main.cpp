@@ -369,15 +369,20 @@ void ui_main(void* arg) {
     // Callbacks run on the websocket task; they only drop values into slots this loop takes.
     static LatestSlot<PrinterSnapshot> snap_slot;
     static LatestSlot<std::optional<Palette>> palette_slot;
+    static LatestSlot<std::string> host_tz_slot;
     static hw::MoonrakerWs* mr = nullptr;
     if (live) {
         mr = new hw::MoonrakerWs(
             applied.mr_host, applied.mr_port, [](const PrinterSnapshot& s) { snap_slot.set(s); },
-            [](const std::optional<Palette>& p) { palette_slot.set(p); });
+            [](const std::optional<Palette>& p, const std::string& tz) {
+                palette_slot.set(p);
+                host_tz_slot.set(tz);
+            });
         mr->start();
     }
 
     std::optional<Palette> helix_palette = load_palette();
+    std::string host_tz, live_tz = applied.tz;
     PrinterSnapshot latest;
     latest.host = applied.mr_host.empty() ? setup_hint() : applied.mr_host;
 
@@ -402,7 +407,7 @@ void ui_main(void* arg) {
                 hw::boot_guard_restart(300, hw::Restart::Automatic);
             }
             if (cur.brightness != applied.brightness) hw::display_set_brightness(cur.brightness);
-            if (cur.tz != applied.tz) apply_tz(cur.tz);
+
             applied.brightness = cur.brightness;
             applied.tz = cur.tz;
             // The screensaver changes live, from the web page as well as from a swipe.
@@ -439,6 +444,15 @@ void ui_main(void* arg) {
             ESP_LOGI(kTag, "HelixScreen palette %s", helix_palette ? "received" : "cleared");
         }
         if (applied.colors == "helixscreen" && helix_palette) m.palette = *helix_palette;
+
+        // A time zone from HelixScreen fills in only while none has been set here (the
+        // default is UTC0); the phone's or the settings page's always wins.
+        if (host_tz_slot.take(host_tz)) ESP_LOGI(kTag, "HelixScreen host time zone '%s'", host_tz.c_str());
+        const std::string& want_tz = applied.tz == "UTC0" && !host_tz.empty() ? host_tz : applied.tz;
+        if (want_tz != live_tz) {
+            live_tz = want_tz;
+            apply_tz(live_tz);
+        }
 
         fill_clock(m);
         m.setup = guide;

@@ -24,7 +24,8 @@ class MoonrakerWs {
 public:
     using SnapshotCallback = std::function<void(const PrinterSnapshot&)>;
     // Empty when HelixScreen has published no theme.
-    using PaletteCallback = std::function<void(const std::optional<Palette>&)>;
+    // The HelixScreen theme record: its palette, and the host's POSIX time zone if it gives one.
+    using PaletteCallback = std::function<void(const std::optional<Palette>&, const std::string& host_tz)>;
 
     MoonrakerWs(std::string host, uint16_t port, SnapshotCallback on_snapshot, PaletteCallback on_palette);
     ~MoonrakerWs();
@@ -44,7 +45,8 @@ private:
     void close_client();
     void handle_data(const char* data, int len, int payload_len, int offset);
     void flush_outgoing();
-    void publish(const mr::Changes& c, const PrinterSnapshot& snap, const std::optional<Palette>& pal);
+    void publish(const mr::Changes& c, const PrinterSnapshot& snap, const std::optional<Palette>& pal,
+                 const std::string& tz);
 
     const std::string host_;
     const uint16_t port_;

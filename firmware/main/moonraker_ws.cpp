@@ -97,6 +97,7 @@ void MoonrakerWs::handle_data(const char* data, int len, int payload_len, int of
     mr::Changes c;
     PrinterSnapshot snap;
     std::optional<Palette> pal;
+    std::string tz;
     {
         std::lock_guard<std::mutex> lock(mu_);
         if (offset == 0) rx_.clear();
@@ -111,9 +112,10 @@ void MoonrakerWs::handle_data(const char* data, int len, int payload_len, int of
         rx_.clear();
         snap = session_.snapshot();
         pal = session_.palette();
+        tz = session_.host_tz();
     }
     flush_outgoing();
-    publish(c, snap, pal);
+    publish(c, snap, pal, tz);
 }
 
 // Runs without mu_: the client task holds the client's own lock while it delivers data and
@@ -138,9 +140,10 @@ void MoonrakerWs::flush_outgoing() {
     }
 }
 
-void MoonrakerWs::publish(const mr::Changes& c, const PrinterSnapshot& snap, const std::optional<Palette>& pal) {
+void MoonrakerWs::publish(const mr::Changes& c, const PrinterSnapshot& snap, const std::optional<Palette>& pal,
+                          const std::string& tz) {
     if (c.snapshot && on_snapshot_) on_snapshot_(snap);
-    if (c.palette && on_palette_) on_palette_(pal);
+    if ((c.palette || c.host_tz) && on_palette_) on_palette_(pal, tz);
 }
 
 bool MoonrakerWs::open_client() {
@@ -234,13 +237,15 @@ void MoonrakerWs::run() {
             mr::Changes c;
             PrinterSnapshot snap;
             std::optional<Palette> pal;
+    std::string tz;
             {
                 std::lock_guard<std::mutex> lock(mu_);
                 c = session_.on_disconnected();
                 snap = session_.snapshot();
                 pal = session_.palette();
+        tz = session_.host_tz();
             }
-            publish(c, snap, pal);
+            publish(c, snap, pal, tz);
             retry_at_ms = now_ms() + backoff_ms;
             backoff_ms = std::min(backoff_ms * 2, kMaxBackoffMs);
         }

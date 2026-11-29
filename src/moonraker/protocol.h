@@ -20,6 +20,7 @@ namespace knomi::mr {
 struct Changes {
     bool snapshot = false;
     bool palette = false;
+    bool host_tz = false;  // host_tz() changed
 };
 
 // One request for the transport to send. `id` is what send_failed() takes back.
@@ -67,6 +68,9 @@ public:
     const PrinterSnapshot& snapshot() const { return snap_; }
     // Empty when HelixScreen has not published a theme (or never will).
     const std::optional<Palette>& palette() const { return palette_; }
+    // The printer host's time zone as a POSIX TZ string, when HelixScreen publishes it with
+    // the theme ("tz"). Empty when absent or not a plausible TZ string.
+    const std::string& host_tz() const { return host_tz_; }
 
     // What the app shows on the offline face and for the printer's name.
     void set_host(const std::string& host) { snap_.host = host; }
@@ -87,7 +91,7 @@ private:
     Changes handle_notification(const std::string& method, const void* params);
     bool apply_status(const void* status);
     bool apply_metadata(const void* result, const std::string& file);
-    bool apply_theme(const void* root);
+    bool apply_theme(const void* root, bool* tz_changed);
     void rebuild();
 
     bool info_pending() const;
@@ -99,6 +103,7 @@ private:
 
     PrinterSnapshot snap_;
     std::optional<Palette> palette_;
+    std::string host_tz_;
 
     // Fields the snapshot is derived from; Moonraker sends them separately and in part.
     std::string filename_;
