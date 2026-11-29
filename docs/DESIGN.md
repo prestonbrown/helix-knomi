@@ -1,0 +1,221 @@
+# helix-knomi: design
+
+Replacement firmware for the BigTreeTech KNOMI 2 that turns it into a glanceable print-status
+companion for a Klipper printer. Owners asked for it after seeing HelixScreen's K-Touch port.
+Agreed with Preston on 2026-11-28.
+
+## Intent
+
+The KNOMI sits on a moving toolhead. Its job is to tell you what the printer is doing from
+across the room: is it heating, how far along is the print, does it need you, is it done.
+Standing at the printer you can read more detail, but nothing needs a touch.
+
+People buy KNOMIs for the animation and personality, so motion and fun are a goal, not
+decoration. The stock "pet" character goes; the fun comes from animated faces, state
+transitions and screensavers.
+
+## Goals
+
+- **Readable at 2 to 3 meters.** One huge reading plus a state color and motion. Words and
+  small figures are for people standing at the printer.
+- **No touch during use.** Touch is for setup only. Touching a moving toolhead is a bad idea.
+- **Fun.** Animated faces, animated transitions between states, a celebration when a print
+  finishes, screensavers when idle.
+- **Themes.** A theme is two independent choices: the **face** (how state is drawn) and the
+  **colors**. Ship two faces: Comet ring (default) and Slosh.
+- **Companion to HelixScreen.** Colors match HelixScreen's theme by default when both are
+  installed.
+- **Installs over the air from the stock firmware**, with no USB, because most owners can't
+  easily reach the port.
+
+## Non-goals
+
+- Replacing HelixScreen or any main screen. No printer control.
+- KNOMI 1 (classic ESP32, no touch). Possibly later; nothing here should rule it out.
+- The camera header (OV2640).
+
+## Anti-goals (failure even if it works)
+
+- **A unit that needs USB to recover.** Every image we ship must bring its own update page up
+  early and keep it up when Klipper or Moonraker is broken.
+- **Needing HelixScreen.** The KNOMI must work fully on a printer that runs KlipperScreen,
+  Mainsail only, or no screen at all.
+- **A face that reads only up close.** If the 3 m view does not tell you the state, it failed.
+
+## Hardware (KNOMI 2, from BTT's schematic)
+
+| Part | Detail |
+|---|---|
+| SoC | ESP32-S3R8: 8 MB in-package PSRAM, 16 MB SPI flash |
+| Display | 1.28" round, 240x240, GC9A01 over SPI |
+| Touch | Capacitive, I2C (TP_INT, TP_RST) |
+| Accelerometer | LIS2DW12 on I2C |
+| Other | OV2640 camera header (unused), CH340 USB-UART on USB-C, 5 V in |
+
+Pin map: take it from the schematic (`bigtreetech/KNOMI`, `KNOMI2/Hardware`) and confirm on
+the device with a probe image (color bars, touch ID read, accelerometer WHO_AM_I).
+
+Our test unit is at 192.168.1.246 (`KNOMI.local`), on the Voron 2.4's toolhead, running stock
+firmware pointed at 192.168.1.112. Its chip has not been read over USB. The stock firmware
+binary BTT publishes is an S3 image (chip id 9).
+
+## Hard constraints from over-the-air install
+
+BTT's published KNOMI 2 partition table (`knomi2_partitions.bin`):
+
+| Name | Type | Offset | Size |
+|---|---|---|---|
+| nvs | data/nvs | 0x9000 | 20 KB |
+| otadata | data/ota | 0xe000 | 8 KB |
+| app0 | app/ota_0 | 0x10000 | 4.5 MB |
+| app1 | app/ota_1 | 0x490000 | 4.5 MB |
+| spiffs | data/spiffs | 0x910000 | 6.9 MB |
+| coredump | data/coredump | 0xff0000 | 64 KB |
+
+- An OTA install cannot change the partition table or the bootloader. **We keep BTT's table
+  forever** and build our image to it: the app fits a 4.5 MB slot (target: under 2 MB), and
+  assets and settings live in the `spiffs` partition, whatever filesystem we put in it.
+- **The bootloader stays BTT's** (Arduino core, ESP-IDF 4.4 era). Our app must boot from it.
+  This is the top risk and gets proven with a throwaway image before anything else ships.
+- The stock bootloader likely has no app rollback, so our app must be robust on its own:
+  update page early in boot, mark itself good only after WiFi and the update page are up,
+  and never block the update page behind Moonraker.
+- The first install goes through the stock web page's "Update FW" upload. Later installs use
+  our own update page; a GitHub-release check is optional.
+
+## Architecture
+
+Its own repo with its own ESP-IDF version, releases and CI. No code shared with HelixScreen
+or `firmware/helixscreen-esp32`; nothing in one repo's gates can break the other.
+
+- **ESP-IDF + LVGL 9**, plain C++. No XML engine. Faces draw on LVGL canvases or custom
+  draw callbacks.
+- **Display**: GC9A01 over SPI with DMA, full-frame double buffers in PSRAM (240x240 RGB565
+  is 115 KB a frame). Target 30 fps or better during animation, lower when static.
+- **Moonraker client**: a small websocket JSON-RPC client. Subscribes to:
+  - `print_stats` (state, filename, print_duration, message, info.current_layer and
+    info.total_layer)
+  - `display_status` (progress), `virtual_sdcard` (progress, is_active)
+  - `extruder` and `heater_bed` (temperature, target)
+  - `webhooks` (Klippy state and message)
+  - the active spool's color through Spoolman (`notify_active_spool_set`), when Spoolman is
+    present
+- **State model**: one small struct the faces read, updated on the main loop. The face never
+  sees JSON.
+- **Accelerometer**: LIS2DW12 sampled at about 100 Hz, low-pass filtered, fed to faces that
+  want motion (Slosh). Faces that don't want it ignore it.
+- **Desktop simulator**: the same UI built for LVGL's SDL driver at 240x240 with a round
+  mask, with a fake printer that steps through every state and a fake accelerometer. Faces
+  are designed and tested here; flashing is for hardware questions only.
+
+## States
+
+Each state has one reading for 3 m and small print for people at the printer.
+
+| State | From across the room | Up close |
+|---|---|---|
+| Heating | Ring fills toward target, warm color, flame shimmer; big current temperature | Nozzle and bed, current and target |
+| Printing | Progress ring in the theme's primary color; big percent | Time left, finish time, layer N/M |
+| Needs you | Warning color, slow pulse, big pause glyph | Klipper's pause reason or message |
+| Error / shutdown | Danger color fill, big X | Klipper's message |
+| Done | Success color, check mark, short fireworks burst | Elapsed time, bed cooling |
+| Idle | Screensaver | Clock, printer name |
+| No connection | Dim, quiet icon, nothing alarming | Address it is trying |
+
+- **Done** stays up until 10 minutes have passed and the bed has cooled below 40 C, or
+  a new job starts, then goes to the screensaver.
+- **Idle** goes straight to the screensaver. Anything heating brings the status face back.
+- A thin outer rim shows the loaded filament's color when known.
+- State changes animate; for example, a pause drains the ring color to the warning color.
+
+"Needs you" covers `print_stats.state == paused` and Klipper prompts. The reason comes from
+`print_stats.message` or the pause macro's response. AFC and Happy Hare error detail is a
+later addition.
+
+Time left: progress-based estimate from `print_duration / progress`, falling back to the
+file's slicer estimate early in the print. This is a deliberate small port of the rule, not
+HelixScreen's estimator.
+
+## Themes
+
+**Faces** (the reference is `face-mockup.html` in this directory, an animated mockup):
+
+- **Comet ring** (default): thick progress ring with a glowing head that sheds sparks; calm
+  center for the number.
+- **Slosh**: the whole face is a tank; fill height is progress; the surface tilts and waves
+  with the toolhead's real acceleration from the LIS2DW12.
+
+A face is one class behind a small interface (draw the current state; react to a state
+change; optional accelerometer input), so new faces are additive.
+
+**Colors**: a palette of semantic slots: `primary`, `secondary`, `success`, `warning`,
+`danger`, `info`, background and text. States map onto slots: printing uses `primary`, done
+`success`, needs you `warning`, error `danger`, idle accents `info`. Heating has no slot and
+uses a fixed warm hue tinted toward `warning`.
+
+Color sources, chosen in settings:
+
+1. **Match HelixScreen** (default). Read from Moonraker (below). With no entry, fall back to
+   the built-in palette. Keep the last palette seen in NVS so a reboot while HelixScreen is off
+   doesn't change colors.
+2. One of the KNOMI's own palettes.
+
+## The HelixScreen link (the only coupling)
+
+HelixScreen writes its active theme palette to Moonraker's database whenever the theme or
+dark/light mode changes:
+
+- namespace `helixscreen`, key `theme`
+- value: `{"version": 1, "mode": "dark"|"light", "primary": "#RRGGBB", "secondary": ...,
+  "success": ..., "warning": ..., "danger": ..., "info": ..., "screen_bg": ..., "text": ...}`
+
+Moonraker sends no notification when a database item changes, so the KNOMI reads the entry
+on connect, on `notify_klippy_ready`, and every 60 seconds. The contract is documented in both
+repos; `version` lets either side evolve it.
+
+HelixScreen side: one writer hooked to theme changes, fed from `ThemePalette`
+(`include/theme_manager.h`). Tracked as a HelixScreen issue.
+
+## Setup (touch allowed here)
+
+1. First boot with no WiFi: start an access point named `helix-knomi-XXXX`; the face shows the
+   AP name and a QR code for it.
+2. The setup page (captive portal) picks the WiFi network, then lists Moonraker instances
+   found over mDNS, with manual host and port entry as a fallback.
+3. The settings page stays reachable at `http://helix-knomi-XXXX.local`: printer, face,
+   colors, brightness, screensaver choice, firmware update.
+
+Touch on the device is limited to setup and recovery: for example, a long press at boot
+restarts the access point.
+
+## Idle screensavers
+
+Rewritten for a 240px circle, using HelixScreen's screensavers as inspiration (aqua,
+fireflies, starfield, analog and nixie clocks). Ship 4 to 6, with a setting to fix one or
+rotate them. They are re-implemented here, not shared.
+
+## Order of work (riskiest first)
+
+1. **Simulator + Comet ring on fake data.** Proves the face design and the state model with no
+   hardware.
+2. **Image size**: build the full app skeleton (WiFi, Moonraker client, LVGL, two faces) and
+   measure it against the 4.5 MB slot.
+3. **Boot on BTT's bootloader**: a throwaway image that shows a test pattern and brings up our
+   update page, nothing else. Install it over the stock "Update FW" page on the test unit,
+   then replace it from our own update page. Only after this works does anything else
+   go onto the device.
+4. **Display throughput** on the device: SPI clock, DMA, fps for each face.
+5. Moonraker live data, Slosh with the real accelerometer, setup portal, themes, the
+   HelixScreen theme writer.
+6. Screensavers, release packaging, user install docs.
+
+Every OTA onto the test unit (it is on the Voron's toolhead) is announced and confirmed with
+Preston first, and never while the Voron is printing.
+
+## Left to the builder
+
+- Pin assignments and SPI clock (from the schematic, confirmed on device).
+- Filesystem in the `spiffs` partition (LittleFS is the obvious choice).
+- Font choice and sizes, within the rule that the big reading is about 80 to 90 px tall.
+- Exact animation timings and colors of the built-in palettes.
+- License: GPL-3.0-or-later to match HelixScreen, unless Preston says otherwise.
