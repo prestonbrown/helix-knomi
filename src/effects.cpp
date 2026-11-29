@@ -31,7 +31,7 @@ lv_obj_t* make_dot(lv_obj_t* parent, int size) {
 void DotLayer::build(lv_obj_t* parent) {
     obj_ = lv_obj_create(parent);
     lv_obj_remove_style_all(obj_);
-    lv_obj_set_size(obj_, lv_obj_get_width(parent), lv_obj_get_height(parent));
+    lv_obj_set_size(obj_, LV_PCT(100), LV_PCT(100));
     lv_obj_set_clickable(obj_, false);
     lv_obj_add_event_cb(obj_, draw_cb, LV_EVENT_DRAW_MAIN, this);
 }
