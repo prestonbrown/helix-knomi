@@ -101,7 +101,19 @@ void init_nvs() {
         ESP_ERROR_CHECK(nvs_flash_erase());
         err = nvs_flash_init();
     }
+    if (err != ESP_OK) hw::boot_guard_nvs_failed();
     ESP_ERROR_CHECK(err);
+}
+
+// Several crash boots in a row: WiFi and the update page only, with no display, Moonraker,
+// settings, updater checks, discovery, SNTP or captive DNS. The tick clears the crash streak
+// after a clean run, so the next power cycle tries a normal boot again.
+[[noreturn]] void run_safe_mode() {
+    ESP_LOGE(kTag, "safe mode; install an update or restart from the web page to leave it");
+    for (;;) {
+        hw::boot_guard_tick();
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
 }
 
 }  // namespace
@@ -112,26 +124,25 @@ extern "C" void app_main() {
     init_nvs();
     hw::boot_guard_early();
 
+    // Network before anything that could fail on this board: the update page must come up
+    // even if the panel code is wrong.
+    const bool safe = hw::boot_guard_safe_mode();
+    hw::net_start(safe);
+    if (safe) run_safe_mode();
+
     Settings applied = hw::settings_load();
     ESP_LOGI(kTag, "settings: %s", to_json(applied).c_str());
     apply_tz(applied.tz);
-
-    // Network before anything that could fail on this board: the update page must come up
-    // even if the panel code is wrong.
-    hw::net_start();
     hw::updater_start();
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     esp_netif_sntp_init(&sntp);
 
-    if (hw::boot_guard_safe_mode()) {
-        // Several crash boots in a row: keep only the network and the update page, which
-        // are already up, and leave the display and Moonraker code alone.
-        ESP_LOGE(kTag, "safe mode; install an update or restart from the web page to leave it");
-        for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
-    }
-
+    // The task watchdog (CONFIG_ESP_TASK_WDT_TIMEOUT_S) resets a startup or main loop that
+    // stops making progress, which the boot guard then counts.
+    esp_task_wdt_add(nullptr);
     if (!hw::display_init()) {
         ESP_LOGE(kTag, "no display; staying up for the update page");
+        esp_task_wdt_delete(nullptr);
         for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
     }
     hw::display_set_brightness(applied.brightness);
@@ -167,9 +178,6 @@ extern "C" void app_main() {
 
     const int64_t start = esp_timer_get_time();
     int64_t last = start, last_log = start, last_settings = start;
-    // The task watchdog (CONFIG_ESP_TASK_WDT_TIMEOUT_S) resets a loop that stops coming
-    // round, which the boot guard then counts.
-    esp_task_wdt_add(nullptr);
     for (;;) {
         const int64_t now_us = esp_timer_get_time();
         const float t = (now_us - start) / 1e6f;
@@ -177,14 +185,14 @@ extern "C" void app_main() {
         last = now_us;
 
         esp_task_wdt_reset();
-        hw::boot_guard_tick(mr && mr->connected());
+        hw::boot_guard_tick();
 
         if (now_us - last_settings > 1000000) {
             last_settings = now_us;
             const Settings cur = hw::settings_current();
             if (needs_restart(cur, applied)) {
                 ESP_LOGI(kTag, "a boot-time setting changed; restarting");
-                hw::boot_guard_restart(300);
+                hw::boot_guard_restart(300, hw::Restart::Automatic);
             }
             if (cur.brightness != applied.brightness) hw::display_set_brightness(cur.brightness);
             if (cur.tz != applied.tz) apply_tz(cur.tz);

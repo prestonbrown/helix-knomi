@@ -39,6 +39,7 @@ std::string g_status = "connecting";
 std::string g_ap_name;
 int g_sta_failures = 0;
 bool g_ap_mode = false;
+bool g_safe_mode = false;
 // Setup-flow join attempt made while the access point is up: "idle", "joining", "failed", "ok".
 std::string g_join = "idle";
 std::string g_sta_ip;
@@ -49,7 +50,7 @@ void set_status(const std::string& s) {
 }
 
 void start_ap();
-void restart_soon();
+void restart_soon(Restart kind);
 
 // The unit had WiFi credentials when it fell back to the setup access point, so it keeps
 // trying them: a router that boots slower than the KNOMI must not strand it in AP mode.
@@ -107,7 +108,7 @@ void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
             // The network came back while the setup access point was up: restart into
             // plain station mode rather than tearing the access point down by hand.
             ESP_LOGI(kTag, "station rejoined; leaving the setup access point");
-            restart_soon();
+            restart_soon(Restart::Automatic);
         }
         set_status(ip);
         ESP_LOGI(kTag, "got ip %s", ip);
@@ -125,7 +126,7 @@ void start_ap() {
     esp_wifi_set_mode(WIFI_MODE_APSTA);
     esp_wifi_set_config(WIFI_IF_AP, &ap);
     set_status("AP " + g_ap_name + " (192.168.4.1)");
-    captive_dns_start();
+    if (!g_safe_mode) captive_dns_start();
     schedule_station_retry();
     ESP_LOGI(kTag, "access point %s up", g_ap_name.c_str());
 }
@@ -147,7 +148,8 @@ const char kPage[] = R"HTML(<!doctype html><meta name=viewport content="width=de
 input,button{font:inherit;margin:.3em 0}pre{background:#eee;padding:.6em}</style>
 <h1>helix-knomi</h1><pre id=s>loading</pre>
 <h2>Firmware</h2><input type=file id=f accept=.bin><button onclick=up()>Install</button><p id=p></p>
-<p><a href=/settings>Settings</a> &middot; <a href=/setup>WiFi and printer setup</a></p>
+<p><a href=/settings>Settings</a> &middot; <a href=/setup>WiFi and printer setup</a> &middot;
+<button onclick="fetch('/api/restart',{method:'POST'}).then(()=>p.textContent='Restarting.')">Restart</button></p>
 <h2>WiFi</h2><form method=post action=/wifi><input name=ssid placeholder=SSID><br>
 <input name=pass type=password placeholder=Password><br><button>Save and restart</button></form>
 <script>
@@ -159,7 +161,9 @@ fetch('/update',{method:'POST',body:x}).then(r=>r.text()).then(t=>p.textContent=
 
 esp_err_t get_root(httpd_req_t* r) {
     httpd_resp_set_type(r, "text/html");
-    return httpd_resp_send(r, kPage, HTTPD_RESP_USE_STRLEN);
+    const esp_err_t e = httpd_resp_send(r, kPage, HTTPD_RESP_USE_STRLEN);
+    if (e == ESP_OK) boot_guard_note_page_served();
+    return e;
 }
 
 esp_err_t get_status(httpd_req_t* r) {
@@ -180,16 +184,34 @@ esp_err_t get_status(httpd_req_t* r) {
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
     httpd_resp_set_type(r, "text/plain");
-    return httpd_resp_send(r, body, HTTPD_RESP_USE_STRLEN);
+    const esp_err_t e = httpd_resp_send(r, body, HTTPD_RESP_USE_STRLEN);
+    if (e == ESP_OK) boot_guard_note_page_served();
+    return e;
 }
 
-void restart_soon() {
-    xTaskCreate([](void*) { boot_guard_restart(800); }, "restart", 3072, nullptr, 5, nullptr);
+constexpr uint32_t kRestartDelayMs = 800;
+
+void restart_soon(Restart kind) {
+    const auto task = [](void* arg) {
+        boot_guard_restart(kRestartDelayMs, static_cast<Restart>(reinterpret_cast<uintptr_t>(arg)));
+    };
+    void* arg = reinterpret_cast<void*>(static_cast<uintptr_t>(kind));
+    if (xTaskCreate(task, "restart", 3072, arg, 5, nullptr) == pdPASS) return;
+    // No memory for the task: restart from here, since nothing else will.
+    ESP_LOGW(kTag, "no memory for the restart task; restarting from the caller");
+    boot_guard_restart(kRestartDelayMs, kind);
+}
+
+esp_err_t post_api_restart(httpd_req_t* r) {
+    httpd_resp_set_type(r, "application/json");
+    httpd_resp_sendstr(r, "{\"restarting\":true}");
+    restart_soon(Restart::Planned);
+    return ESP_OK;
 }
 
 }  // namespace
 
-void net_restart_soon() { restart_soon(); }
+void net_restart_soon(Restart kind) { restart_soon(kind); }
 
 int net_recv(httpd_req_t* r, char* buf, size_t len) {
     for (int timeouts = 0;;) {
@@ -216,7 +238,6 @@ esp_err_t post_update(httpd_req_t* r) {
     if (!target) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "no OTA slot");
     if (r->content_len == 0) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "empty upload");
     if (r->content_len > target->size) return send_status(r, "413 Payload Too Large", "the image does not fit the firmware slot");
-    if (updater_printer_busy()) return send_status(r, "409 Conflict", "the printer is printing; try again when it is done");
     OtaLock lock;
     if (!lock) return send_status(r, "409 Conflict", "another update is in progress");
     ESP_LOGI(kTag, "update: %u bytes into %s", static_cast<unsigned>(r->content_len), target->label);
@@ -235,11 +256,11 @@ esp_err_t post_update(httpd_req_t* r) {
     }
     if (esp_ota_end(ota) != ESP_OK)
         return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "image failed verification");
-    if (!boot_guard_select(target))
-        return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "could not select the new image");
+    if (const char* why = boot_guard_select(target))
+        return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, why);
     lock.keep();
     httpd_resp_sendstr(r, "Installed. Restarting.");
-    restart_soon();
+    restart_soon(Restart::Planned);
     return ESP_OK;
 }
 
@@ -277,7 +298,7 @@ esp_err_t post_wifi(httpd_req_t* r) {
     if (!ssid[0]) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "SSID is empty");
     save_creds(ssid, pass);
     httpd_resp_sendstr(r, "Saved. Restarting.");
-    restart_soon();
+    restart_soon(Restart::Planned);
     return ESP_OK;
 }
 
@@ -287,11 +308,6 @@ void start_http() {
     cfg.stack_size = 8192;
     cfg.max_uri_handlers = 24;
     cfg.lru_purge_enable = true;
-    // A client reaching the server is the boot guard's evidence that this image's network works.
-    cfg.open_fn = [](httpd_handle_t, int) -> esp_err_t {
-        boot_guard_note_traffic();
-        return ESP_OK;
-    };
     httpd_handle_t s = nullptr;
     ESP_ERROR_CHECK(httpd_start(&s, &cfg));
     const httpd_uri_t uris[] = {
@@ -299,9 +315,10 @@ void start_http() {
         {"/status", HTTP_GET, get_status, nullptr},
         {"/update", HTTP_POST, post_update, nullptr},
         {"/wifi", HTTP_POST, post_wifi, nullptr},
+        {"/api/restart", HTTP_POST, post_api_restart, nullptr},
     };
     for (const auto& u : uris) httpd_register_uri_handler(s, &u);
-    web_settings_register(s);
+    if (!g_safe_mode) web_settings_register(s);
 }
 
 }  // namespace
@@ -328,7 +345,7 @@ std::string net_sta_ip() {
 bool net_join(const std::string& ssid, const std::string& pass) {
     save_creds(ssid.c_str(), pass.c_str());
     if (!g_ap_mode) {
-        restart_soon();
+        restart_soon(Restart::Planned);
         return true;
     }
     wifi_config_t sta = {};
@@ -345,7 +362,8 @@ bool net_join(const std::string& ssid, const std::string& pass) {
     return false;
 }
 
-void net_start() {
+void net_start(bool safe_mode) {
+    g_safe_mode = safe_mode;
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_sta();

@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "boot_guard.h"
 #include "cJSON.h"
 #include "esp_log.h"
 #include "esp_wifi.h"
@@ -171,7 +172,9 @@ esp_err_t send_page(httpd_req_t* r, const char* body) {
     httpd_resp_send_chunk(r, kHead, HTTPD_RESP_USE_STRLEN);
     httpd_resp_send_chunk(r, kCommonJs, HTTPD_RESP_USE_STRLEN);
     httpd_resp_send_chunk(r, body, HTTPD_RESP_USE_STRLEN);
-    return httpd_resp_send_chunk(r, nullptr, 0);
+    const esp_err_t e = httpd_resp_send_chunk(r, nullptr, 0);
+    if (e == ESP_OK) boot_guard_note_page_served();
+    return e;
 }
 
 esp_err_t get_settings_page(httpd_req_t* r) { return send_page(r, kSettingsBody); }
@@ -409,12 +412,6 @@ esp_err_t get_api_wifi_state(httpd_req_t* r) {
     return send_json(r, print(o));
 }
 
-esp_err_t post_api_restart(httpd_req_t* r) {
-    send_json(r, "{\"restarting\":true}");
-    net_restart_soon();
-    return ESP_OK;
-}
-
 // Captive portal: while the setup AP is up, any path we do not serve goes to the setup page.
 esp_err_t not_found(httpd_req_t* r, httpd_err_code_t) {
     if (!net_ap_mode()) return httpd_resp_send_err(r, HTTPD_404_NOT_FOUND, "not found");
@@ -435,7 +432,6 @@ void web_settings_register(httpd_handle_t s) {
         {"/api/wifi/scan", HTTP_GET, get_api_wifi_scan, nullptr},
         {"/api/wifi/join", HTTP_POST, post_api_wifi_join, nullptr},
         {"/api/wifi/state", HTTP_GET, get_api_wifi_state, nullptr},
-        {"/api/restart", HTTP_POST, post_api_restart, nullptr},
         {"/api/update", HTTP_GET, get_api_update, nullptr},
         {"/api/update/check", HTTP_POST, post_api_update_check, nullptr},
         {"/api/update/install", HTTP_POST, post_api_update_install, nullptr},

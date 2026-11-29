@@ -42,9 +42,6 @@ void updater_set_printer_busy(bool busy);
 // True when a check found a newer version than the one running; a face can show a dot.
 bool updater_update_available();
 
-// What the main loop last set: true while printing or paused.
-bool updater_printer_busy();
-
 // One firmware write at a time, whether a release download or an upload from the update
 // page. Use OtaLock rather than these two directly.
 bool updater_ota_try_lock();

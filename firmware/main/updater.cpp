@@ -238,10 +238,10 @@ void do_install() {
     // The printer may have started a job during the download.
     if (g_printer_busy) return fail("the printer started a job; try again when it is done");
     set_state("installing", 100);
-    if (!boot_guard_select(target)) return fail("could not select the new image");
+    if (const char* why = boot_guard_select(target)) return fail(why);
     lock.keep();
     ESP_LOGI(kTag, "installed %s; restarting", m.version.c_str());
-    net_restart_soon();
+    net_restart_soon(Restart::Planned);
 }
 
 void wait_for_network_and_clock() {
@@ -319,8 +319,6 @@ std::string updater_request_install() {
 }
 
 void updater_set_printer_busy(bool busy) { g_printer_busy = busy; }
-
-bool updater_printer_busy() { return g_printer_busy; }
 
 bool updater_ota_try_lock() {
     bool expected = false;
