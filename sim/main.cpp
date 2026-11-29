@@ -10,6 +10,8 @@
 //   --saver NAME picks the Idle screensaver: rotate (default), fireflies, starfield, analog, orbits
 //   --rotate-every S  seconds per screensaver in rotate mode (600 by default)
 //   --frames          with --still, write every frame instead of the last one
+//   --setup ap|sta    the setup QR code on the Offline screen: setup network, or settings page
+//   --menu PAGE       open the on-screen menu: main, printer, face, saver or brightness
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -20,6 +22,8 @@
 #include <thread>
 
 #include "face.h"
+#include "menu.h"
+#include "setup_qr.h"
 #include "face_state.h"
 #include "lvgl.h"
 #include "scenario.h"
@@ -92,6 +96,25 @@ bool flag(int argc, char** argv, const char* name) {
 
 }  // namespace
 
+// Stands in for the firmware's settings and discovery so the menu can be rendered.
+class SimMenuHost final : public MenuHost {
+public:
+    std::string printer_host() override { return "192.168.1.112"; }
+    std::string face() override { return "comet"; }
+    std::string saver() override { return "rotate"; }
+    int brightness() override { return 100; }
+    std::vector<MenuPrinter> printers(bool* scanning) override {
+        *scanning = false;
+        return {{"bigtreetech-cb1", "192.168.1.112", 7125}, {"ad5m", "192.168.1.67", 7125},
+                {"mainsailos", "192.168.1.163", 7125}, {"helixpi", "192.168.1.113", 7125}};
+    }
+    void rescan() override {}
+    void set_printer(const MenuPrinter&) override {}
+    void set_face(const std::string&) override {}
+    void set_saver(const std::string&) override {}
+    void set_brightness(int) override {}
+};
+
 int main(int argc, char** argv) {
     const bool headless = flag(argc, argv, "--headless");
     const char* out_dir = arg(argc, argv, "--out", ".");
@@ -100,6 +123,8 @@ int main(int argc, char** argv) {
     const float progress = std::strtof(arg(argc, argv, "--progress", "0.47"), nullptr);
     const float fps = 30.0f;
     const bool all_frames = flag(argc, argv, "--frames");
+    const char* setup_mode = arg(argc, argv, "--setup", nullptr);
+    const char* menu_page = arg(argc, argv, "--menu", nullptr);  // "ap" or "sta": the no-printer QR code
     const float clock_start_s = clock_seconds();
 
     lv_init();
@@ -130,6 +155,15 @@ int main(int argc, char** argv) {
     const float rotate_every = std::strtof(arg(argc, argv, "--rotate-every", "600"), nullptr);
     face->set_screensaver(saver_name, rotate_every);
     face->build(lv_screen_active());
+    Menu menu;
+    SimMenuHost menu_host;
+    menu.build(lv_layer_top());
+    if (menu_page) {
+        const std::string p = menu_page;
+        menu.open(&menu_host, p == "printer" ? Menu::Page::Printer : p == "face" ? Menu::Page::Face
+                              : p == "saver" ? Menu::Page::Saver : p == "brightness" ? Menu::Page::Brightness
+                                             : Menu::Page::Main);
+    }
     add_round_mask();
 
     FaceStateConfig cfg;
@@ -155,8 +189,11 @@ int main(int argc, char** argv) {
         m.state_age_s = still_name ? frozen_done_age + t : t - machine.state_since_s();
         m.clock_text = clock_text();
         m.clock_s = std::fmod(clock_start_s + t, 86400.0f);
+        if (setup_mode && !std::strcmp(setup_mode, "ap")) m.setup = setup_guide("helix-knomi-d0dc", "");
+        if (setup_mode && !std::strcmp(setup_mode, "sta")) m.setup = setup_guide("", "192.168.1.50");
         face->accel(sim::toolhead_ax(t), 0.0f);
         face->tick(m, dt);
+        menu.tick(dt, true);
 
         lv_tick_inc(static_cast<uint32_t>(dt * 1000.0f));
         lv_timer_handler();

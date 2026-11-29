@@ -12,6 +12,7 @@
 #include "lvgl.h"
 #include "palette.h"
 #include "printer_model.h"
+#include "setup_qr.h"
 
 namespace knomi {
 
@@ -23,6 +24,7 @@ struct FaceModel {
     Palette palette;
     std::string clock_text;    // "21:47", empty when the time is unknown
     float clock_s = -1.0f;     // local seconds since midnight with a fraction, negative when unknown
+    SetupGuide setup;          // shown on the Offline screen when no printer is configured
 };
 
 class Screensaver;

@@ -64,6 +64,21 @@ public:
         return true;
     }
 
+    bool select(const std::string& name) override {
+        if (name == "rotate") {
+            set_auto_rotate(true);
+            return true;
+        }
+        for (size_t i = 0; i < savers_.size(); i++) {
+            if (name != kSaverNames[i]) continue;
+            auto_ = false;
+            if (fading_) finish_fade();
+            if (i != current_) begin_fade(i);
+            return true;
+        }
+        return false;
+    }
+
     void set_auto_rotate(bool on) override {
         auto_ = on;
         held_s_ = 0.0f;

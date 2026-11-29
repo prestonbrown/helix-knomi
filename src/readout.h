@@ -5,6 +5,8 @@
 // state has no number. Faces differ in what surrounds it, not in this.
 #pragma once
 
+#include <string>
+
 #include "face.h"
 
 namespace knomi {
@@ -27,7 +29,13 @@ private:
     lv_obj_t* cross_b_ = nullptr;
     lv_obj_t* pause_a_ = nullptr;
     lv_obj_t* pause_b_ = nullptr;
-    bool centered_ = false;  // the two small lines moved to the middle (states with no number)
+    enum class Layout { Normal, Centered, Qr };
+    void set_layout(Layout l);
+
+    Layout layout_ = Layout::Normal;
+    lv_obj_t* qr_box_ = nullptr;  // white quiet zone around the code
+    lv_obj_t* qr_ = nullptr;
+    std::string qr_text_;
 };
 
 void format_duration(char* out, size_t n, float seconds);  // "1h 12m", "8m", "45s"

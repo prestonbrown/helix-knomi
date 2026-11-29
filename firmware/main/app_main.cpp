@@ -5,8 +5,10 @@
 // settings page; the host "demo" plays the simulator's tour instead of live data.
 #include <cstring>
 #include <ctime>
+#include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "boot_guard.h"
 #include "display.h"
@@ -24,6 +26,7 @@
 #include "cst816s.h"
 #include "discovery.h"
 #include "lis2dw12.h"
+#include "menu.h"
 #include "moonraker/latest_slot.h"
 #include "moonraker_ws.h"
 #include "net.h"
@@ -33,6 +36,7 @@
 #include "screensaver.h"
 #include "sensor_codec.h"
 #include "settings_store.h"
+#include "setup_qr.h"
 #include "toast.h"
 #include "updater.h"
 
@@ -85,6 +89,83 @@ std::string setup_hint() {
     const std::string ip = hw::net_sta_ip();
     return ip.empty() ? "Connecting to WiFi" : "Open " + ip + "/settings";
 }
+
+// The last touch sample, for LVGL's pointer device (the main loop does the reading).
+TouchFrame g_touch;
+bool g_touch_held_over = false;
+
+void read_touch(lv_indev_t*, lv_indev_data_t* data) {
+    data->point.x = g_touch.x;
+    data->point.y = g_touch.y;
+    if (g_touch_held_over && !g_touch.down) g_touch_held_over = false;
+    data->state = g_touch.down && !g_touch_held_over ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+void save_setting(const std::function<void(Settings&)>& change) {
+    Settings s = hw::settings_current();
+    change(s);
+    hw::settings_save(s);
+}
+
+// The on-screen menu's view of settings and discovery. Changes are saved and mirrored into
+// `applied` at once, so the settings poll does not take them for a change that needs an
+// automatic restart; printer and face changes schedule a planned restart instead.
+class DeviceMenuHost final : public MenuHost {
+public:
+    DeviceMenuHost(Settings* applied, Face* face, int64_t* restart_at_us)
+        : applied_(applied), face_(face), restart_at_us_(restart_at_us) {}
+
+    std::string printer_host() override { return applied_->mr_host; }
+    std::string face() override { return applied_->face; }
+    std::string saver() override { return applied_->saver; }
+    int brightness() override { return applied_->brightness; }
+
+    std::vector<MenuPrinter> printers(bool* scanning) override {
+        const hw::DiscoveryState st = hw::discovery_state();
+        *scanning = st.scanning;
+        std::vector<MenuPrinter> out;
+        for (const hw::Printer& p : st.printers) out.push_back({p.name, p.host, p.port});
+        return out;
+    }
+    void rescan() override { hw::discovery_request(); }
+
+    void set_printer(const MenuPrinter& p) override {
+        applied_->mr_host = p.host;
+        applied_->mr_port = p.port;
+        save_setting([&](Settings& s) {
+            s.mr_host = p.host;
+            s.mr_port = p.port;
+        });
+        restart_soon();
+    }
+    void set_face(const std::string& f) override {
+        applied_->face = f;
+        save_setting([&](Settings& s) { s.face = f; });
+        restart_soon();
+    }
+    void set_saver(const std::string& n) override {
+        if (Screensaver* saver = face_->screensaver()) saver->select(n);
+        remember_saver(n);
+    }
+    void set_brightness(int pct) override {
+        hw::display_set_brightness(pct);
+        applied_->brightness = pct;
+        save_setting([&](Settings& s) { s.brightness = pct; });
+    }
+
+    void remember_saver(const std::string& n) {
+        applied_->saver = n;
+        save_setting([&](Settings& s) { s.saver = n; });
+    }
+
+private:
+    // Long enough for the "Restarting" page to draw.
+    void restart_soon() { *restart_at_us_ = esp_timer_get_time() + 1200 * 1000; }
+
+    Settings* applied_;
+    Face* face_;
+    int64_t* restart_at_us_;
+};
 
 const char* saver_title(const std::string& name) {
     if (name == "fireflies") return "Fireflies";
@@ -232,13 +313,23 @@ void ui_main(void* arg) {
     face->build(lv_screen_active());
     hw::draw_profile_attach(lv_screen_active());
 
-    // Touch is for the idle screen only: a swipe picks the screensaver, a long press goes
-    // back to rotating them. Nothing responds to touch while the printer is busy.
+    // Touch is for a printer at rest only: on the idle clock a swipe picks the screensaver,
+    // and a long press there or on the no-printer screen opens the settings menu. Nothing
+    // responds to touch while the printer is busy.
     const bool touch = hw::cst816s_init();
     ESP_LOGI(kTag, "touch %s", touch ? "running" : "absent");
     Toast toast;
     toast.build(lv_layer_top());
     GestureTracker gestures;
+    int64_t restart_at_us = 0;
+    DeviceMenuHost menu_host(&applied, face.get(), &restart_at_us);
+    Menu menu;
+    menu.build(lv_layer_top());
+    if (touch) {
+        lv_indev_t* indev = lv_indev_create();
+        lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
+        lv_indev_set_read_cb(indev, read_touch);
+    }
     const char* face_name = applied.face == "slosh" ? "slosh" : "comet";
 
     FaceStateConfig cfg;
@@ -264,6 +355,7 @@ void ui_main(void* arg) {
     latest.host = applied.mr_host.empty() ? setup_hint() : applied.mr_host;
 
     bool faded_in = false;
+    SetupGuide guide;
     const int64_t start = esp_timer_get_time();
     int64_t last = start, last_log = start, last_settings = start, last_report = start;
     for (;;) {
@@ -288,6 +380,10 @@ void ui_main(void* arg) {
             applied.tz = cur.tz;
             applied.colors = cur.colors;
             if (applied.mr_host.empty()) latest.host = setup_hint();
+            // A code to scan whenever setup is the next step: the setup network while it is up,
+            // else the settings page when no printer is set.
+            const std::string ap = hw::net_ap_mode() ? hw::net_ap_name() : "";
+            guide = setup_guide(ap, ap.empty() && applied.mr_host.empty() ? hw::net_sta_ip() : "");
         }
 
         FaceModel m;
@@ -313,6 +409,7 @@ void ui_main(void* arg) {
         if (applied.colors == "helixscreen" && helix_palette) m.palette = *helix_palette;
 
         fill_clock(m);
+        m.setup = guide;
         m.state = machine.update(m.snap, t);
         m.state_age_s = t - machine.state_since_s();
         hw::draw_profile_bucket(static_cast<int>(m.state));
@@ -324,27 +421,28 @@ void ui_main(void* arg) {
 
         TouchFrame tf;
         if (touch && hw::cst816s_read(&tf)) {
+            g_touch = tf;
             const Gesture g = gestures.update(tf, static_cast<uint32_t>(now_us / 1000));
             Screensaver* saver = face->screensaver();
-            if (g != Gesture::None && m.state == FaceState::Idle && saver) {
-                std::string chosen = "rotate";
-                if (g == Gesture::LongPress) {
-                    saver->set_auto_rotate(true);
-                    toast.show("Rotating all");
-                } else {
-                    saver->set_auto_rotate(false);
-                    saver->step(g == Gesture::SwipeLeft ? 1 : -1);
-                    chosen = saver->current_name();
-                    toast.show(saver_title(chosen));
-                }
-                ESP_LOGI(kTag, "gesture %d: screensaver %s", static_cast<int>(g), chosen.c_str());
-                // Applied first, so the settings poll does not see a boot-time change and restart.
-                applied.saver = chosen;
-                Settings saved = hw::settings_current();
-                saved.saver = chosen;
-                hw::settings_save(saved);
+            const bool calm = m.state == FaceState::Idle || m.state == FaceState::Offline;
+            if (g == Gesture::LongPress && calm && !menu.is_open()) {
+                ESP_LOGI(kTag, "long press: menu");
+                g_touch_held_over = true;  // the finger that opened it must lift before a tap counts
+                menu.open(&menu_host);
+            } else if ((g == Gesture::SwipeLeft || g == Gesture::SwipeRight) && m.state == FaceState::Idle &&
+                       saver && !menu.is_open()) {
+                saver->step(g == Gesture::SwipeLeft ? 1 : -1);
+                saver->set_auto_rotate(false);
+                const std::string chosen = saver->current_name();
+                toast.show(saver_title(chosen));
+                ESP_LOGI(kTag, "swipe %s: screensaver %s", g == Gesture::SwipeLeft ? "left" : "right", chosen.c_str());
+                menu_host.remember_saver(chosen);
             }
         }
+        // The menu is for a printer at rest: anything starting closes it.
+        if (menu.is_open() && m.state != FaceState::Idle && m.state != FaceState::Offline) menu.close();
+        menu.tick(dt, g_touch.down);
+        if (restart_at_us && now_us >= restart_at_us) hw::boot_guard_restart(0, hw::Restart::Planned);
         toast.tick(dt);
 
         const int64_t ticked = esp_timer_get_time();

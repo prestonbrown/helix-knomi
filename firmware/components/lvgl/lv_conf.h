@@ -24,6 +24,7 @@
 
 #define LV_USE_ARC 1
 #define LV_USE_LABEL 1
+#define LV_USE_QRCODE 1
 #define LV_USE_LINE 1
 #define LV_USE_CANVAS 1
 #define LV_USE_IMAGE 1

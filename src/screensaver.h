@@ -26,6 +26,9 @@ public:
     // Crossfades to the next (dir > 0) or previous saver in kSaverNames order. False for a
     // saver that has no others to move to.
     virtual bool step(int /*dir*/) { return false; }
+    // Shows the named saver ("rotate" turns auto-rotate on and keeps the current one).
+    // False for an unknown name or a saver that has no others.
+    virtual bool select(const std::string& /*name*/) { return false; }
     // Whether the saver moves on by itself every interval.
     virtual void set_auto_rotate(bool /*on*/) {}
     // The kSaverNames entry being shown (or faded to), or null for a single saver.

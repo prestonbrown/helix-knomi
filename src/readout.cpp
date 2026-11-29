@@ -14,6 +14,9 @@ namespace knomi {
 
 namespace {
 
+constexpr int kQrBox = 116;
+constexpr int kQrMargin = 7;
+
 lv_obj_t* make_label(lv_obj_t* parent, const lv_font_t* font, int y) {
     lv_obj_t* l = lv_label_create(parent);
     lv_obj_set_style_text_font(l, font, 0);
@@ -78,6 +81,33 @@ void Readout::build(lv_obj_t* parent) {
     cross_b_ = make_line(parent, kCrossB, 2, 14);
     pause_a_ = make_bar(parent, -16);
     pause_b_ = make_bar(parent, 16);
+
+    qr_box_ = lv_obj_create(parent);
+    lv_obj_remove_style_all(qr_box_);
+    lv_obj_set_size(qr_box_, kQrBox, kQrBox);
+    lv_obj_align(qr_box_, LV_ALIGN_CENTER, 0, -4);
+    lv_obj_set_style_bg_color(qr_box_, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(qr_box_, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(qr_box_, 8, 0);
+    lv_obj_set_clickable(qr_box_, false);
+    qr_ = lv_qrcode_create(qr_box_);
+    lv_qrcode_set_size(qr_, kQrBox - 2 * kQrMargin);
+    lv_qrcode_set_dark_color(qr_, lv_color_black());
+    lv_qrcode_set_light_color(qr_, lv_color_white());
+    lv_obj_center(qr_);
+    lv_obj_set_hidden(qr_box_, true);
+}
+
+void Readout::set_layout(Layout l) {
+    if (l == layout_) return;
+    layout_ = l;
+    // Normal: number in the middle, small print above and below. Centered: no number, so the
+    // two small lines move to the middle. Qr: a code in the middle, a title above, a hint below.
+    lv_obj_align(top_, LV_ALIGN_CENTER, 0, l == Layout::Qr ? -76 : -58);
+    lv_obj_align(sub1_, LV_ALIGN_CENTER, 0, l == Layout::Centered ? -14 : 52);
+    lv_obj_align(sub2_, LV_ALIGN_CENTER, 0, l == Layout::Centered ? 14 : l == Layout::Qr ? 70 : 72);
+    lv_obj_set_width(sub2_, l == Layout::Normal ? 170 : 200);
+    lv_obj_set_hidden(qr_box_, l != Layout::Qr);
 }
 
 void Readout::show_glyph(int which, uint32_t color, lv_opa_t opa) {
@@ -164,15 +194,18 @@ void Readout::update(const FaceModel& m, bool show_clock) {
             break;
     }
 
-    // With no number or glyph the two small lines would sit low around an empty middle, so
-    // they move up to the center, the first one larger.
-    const bool centered = m.state == FaceState::Offline;
-    if (centered != centered_) {
-        centered_ = centered;
-        lv_obj_align(sub1_, LV_ALIGN_CENTER, 0, centered ? -14 : 52);
-        lv_obj_align(sub2_, LV_ALIGN_CENTER, 0, centered ? 14 : 72);
-        lv_obj_set_width(sub2_, centered ? 200 : 170);
+    const bool qr = m.state == FaceState::Offline && !m.setup.qr.empty();
+    if (qr) {
+        snprintf(top, sizeof top, "%s", m.setup.title.c_str());
+        sub1[0] = '\0';
+        snprintf(sub2, sizeof sub2, "%s", m.setup.hint.c_str());
+        if (m.setup.qr != qr_text_) {
+            qr_text_ = m.setup.qr;
+            lv_qrcode_update(qr_, qr_text_.data(), static_cast<uint32_t>(qr_text_.size()));
+        }
     }
+    const bool centered = m.state == FaceState::Offline;
+    set_layout(qr ? Layout::Qr : centered ? Layout::Centered : Layout::Normal);
 
     ui::set_text(top_, top);
     ui::set_text(big_, big);
@@ -182,7 +215,7 @@ void Readout::update(const FaceModel& m, bool show_clock) {
     set_text_color(big_, text, m.state == FaceState::Idle ? 220 : LV_OPA_COVER);
     set_text_color(sub1_, text, glyph ? LV_OPA_COVER : 200);
     set_text_color(sub2_, text, 150);
-    ui::set_text_font(sub1_, glyph || centered ? &font_bold_18 : &font_bold_14);
+    ui::set_text_font(sub1_, glyph || layout_ == Layout::Centered ? &font_bold_18 : &font_bold_14);
     show_glyph(glyph, text, glyph_opa);
 }
 

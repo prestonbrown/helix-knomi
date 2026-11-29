@@ -3,7 +3,7 @@
 set(ROOT ${CMAKE_CURRENT_LIST_DIR}/../../..)
 idf_component_register(SRCS ${ROOT}/src/face_state.cpp ${ROOT}/src/palette.cpp
                             ${ROOT}/src/accel_filter.cpp ${ROOT}/src/sensor_codec.cpp
-                            ${ROOT}/src/readout.cpp ${ROOT}/src/toast.cpp ${ROOT}/src/effects.cpp ${ROOT}/src/pixel_draw.cpp
+                            ${ROOT}/src/readout.cpp ${ROOT}/src/toast.cpp ${ROOT}/src/menu.cpp ${ROOT}/src/setup_qr.cpp ${ROOT}/src/effects.cpp ${ROOT}/src/pixel_draw.cpp
                             ${ROOT}/src/screensaver.cpp ${ROOT}/src/savers/fireflies.cpp
                             ${ROOT}/src/savers/starfield.cpp ${ROOT}/src/savers/analog.cpp
                             ${ROOT}/src/savers/orbits.cpp
