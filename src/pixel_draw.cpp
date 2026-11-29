@@ -63,6 +63,38 @@ inline void dir(float deg, float* x, float* y) {
     *y = -std::cos(deg * kDegToRad);
 }
 
+// An integer x range [lo, hi]; INT_MIN / INT_MAX ends are open.
+struct XRange {
+    int lo = INT_MIN, hi = INT_MAX;
+    bool empty() const { return lo > hi; }
+};
+
+inline int clamp_to_int(float v) { return static_cast<int>(std::fmax(-1e6f, std::fmin(1e6f, v))); }
+
+// The pixels of a row whose center offset px from the circle's center (at screen x cx)
+// satisfies k * px <= c (`at_most`) or k * px >= c.
+inline XRange half_line(float k, float c, bool at_most, float cx) {
+    XRange r;
+    if (std::fabs(k) < 1e-6f) {
+        const bool all = at_most ? c >= 0.0f : c <= 0.0f;
+        if (!all) r = {1, 0};
+        return r;
+    }
+    const float edge = c / k + cx - 0.5f;  // px == c / k at this x
+    const bool below = (k > 0.0f) == at_most;
+    if (below) r.hi = clamp_to_int(std::floor(edge));
+    else r.lo = clamp_to_int(std::ceil(edge));
+    return r;
+}
+
+// The complement of a half_line() result, which is all, nothing, or open at one end.
+inline XRange complement(const XRange& r) {
+    if (r.empty()) return {};
+    if (r.lo == INT_MIN && r.hi == INT_MAX) return {1, 0};
+    if (r.lo == INT_MIN) return {r.hi + 1, INT_MAX};
+    return {INT_MIN, r.lo - 1};
+}
+
 // One color painted into a target: stores pixels in the buffer's own byte order and
 // blends the way LVGL's lv_color_16_16_mix does (5-bit alpha, all channels at once).
 struct Ink {
@@ -202,26 +234,48 @@ void arc(Target& t, const Arc& a, uint32_t rgb, int opa) {
             sr2 = static_cast<int>(std::floor(a.cx + so - 0.5f));
         }
 
+        // The pixels inside the angle span, from cross(start, p) >= 0 and cross(p, end) >= 0:
+        // both for a span up to 180 degrees, either for a wider one.
+        XRange in_a, out_a;  // narrow: inside is in_a; wide: inside is everything but out_a
+        bool angle_all = full;
+        if (!full) {
+            const XRange u = half_line(uy, ux * py, true, a.cx);   // ux*py - uy*px >= 0
+            const XRange v = half_line(vy, py * vx, false, a.cx);  // px*vy - py*vx >= 0
+            if (!wide) {
+                in_a = {std::max(u.lo, v.lo), std::min(u.hi, v.hi)};
+            } else {
+                // Outside the span: both tests fail.
+                const XRange nu = complement(u), nv = complement(v);
+                out_a = {std::max(nu.lo, nv.lo), std::min(nu.hi, nv.hi)};
+            }
+        }
+        // Columns where a round cap can reach on this row.
+        XRange cap0{1, 0}, cap1{1, 0};
+        if (!full) {
+            const float reach = hw + 1.0f;
+            if (std::fabs(py - e0y) <= reach) cap0 = {clamp_to_int(std::floor(a.cx + e0x - reach)), clamp_to_int(std::ceil(a.cx + e0x + reach))};
+            if (std::fabs(py - e1y) <= reach) cap1 = {clamp_to_int(std::floor(a.cx + e1x - reach)), clamp_to_int(std::ceil(a.cx + e1x + reach))};
+        }
+
         Pixel* row = row_of(t, y);
         // Two runs, left and right of the hole (one when the row misses the hole).
         const int runs[2][2] = {{xa, std::min(xb, hole_a == INT_MAX ? xb : hole_a - 1)},
                                 {std::max(xa, hole_b + 1), hole_a == INT_MAX ? xa - 1 : xb}};
         for (const auto& run : runs) {
-            if (run[0] > run[1]) continue;
-            // cu = cross(start, p) and cv = cross(p, end), stepped along the row.
-            float px = run[0] + 0.5f - a.cx;
-            float cu = ux * py - uy * px, cv = px * vy - py * vx;
-            for (int x = run[0]; x <= run[1]; x++, px += 1.0f, cu -= uy, cv += vy) {
-                const bool in_angle = full || (wide ? (cu >= 0.0f || cv >= 0.0f) : (cu >= 0.0f && cv >= 0.0f));
-                if (in_angle && ((x >= sl1 && x <= sr1) || (x >= sl2 && x <= sr2))) {
+            for (int x = run[0]; x <= run[1]; x++) {
+                const bool in_angle = angle_all || (wide ? (x < out_a.lo || x > out_a.hi) : (x >= in_a.lo && x <= in_a.hi));
+                const bool solid = (x >= sl1 && x <= sr1) || (x >= sl2 && x <= sr2);
+                if (in_angle && solid) {
                     ink.put(row + x, opa);
                     continue;
                 }
+                const float px = x + 0.5f - a.cx;
                 float cov;
                 if (in_angle) {
                     cov = clamp01(hw + 0.5f - std::fabs(fsqrt(px * px + py2) - a.r));
                 } else {
                     // Outside the span only the round caps can reach.
+                    if (!(x >= cap0.lo && x <= cap0.hi) && !(x >= cap1.lo && x <= cap1.hi)) continue;
                     const float d0 = (px - e0x) * (px - e0x) + (py - e0y) * (py - e0y);
                     const float d1 = (px - e1x) * (px - e1x) + (py - e1y) * (py - e1y);
                     const float dc = std::min(d0, d1);
