@@ -5,3 +5,5 @@ firmware/managed_components/
 firmware/sdkconfig
 firmware/sdkconfig.old
 firmware/build-selftest/
+.worktrees/
+.cache/
