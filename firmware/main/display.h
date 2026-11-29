@@ -19,7 +19,7 @@ struct FrameTotals {
     uint64_t frames = 0;
     uint64_t refr_us = 0;   // whole refresh: layout, render, flush calls and flush waits
     uint64_t wait_us = 0;   // blocked waiting for the previous SPI transfer to finish
-    uint64_t flush_us = 0;  // inside the flush callback (byte swap and queuing the transfer)
+    uint64_t flush_us = 0;  // inside the flush callback (queuing the transfer)
     uint64_t px = 0;        // pixels sent to the panel
 };
 FrameTotals display_totals();

@@ -9,6 +9,7 @@
 #include <string>
 
 #include "display.h"
+#include "draw_profile.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
@@ -28,6 +29,7 @@ namespace {
 
 constexpr const char* kTag = "app";
 constexpr int kFaces = 2;
+constexpr int64_t kFramePeriodUs = 16000;
 constexpr int kStates = static_cast<int>(FaceState::Idle) + 1;
 constexpr const char* kFaceNames[kFaces] = {"comet", "slosh"};
 
@@ -63,12 +65,17 @@ std::string profile_report() {
                      b.frames.frames * 1e6 / static_cast<double>(b.wall_us), refr, refr - wait - flush, wait, flush,
                      b.frames.px / n / 1000.0, b.tick_us / loops / 1000.0, b.sleep_us / loops / 1000.0);
             out += line;
+            out += "   " + hw::draw_profile_top(f * kStates + st, b.frames.frames, 7) + "\n";
         }
     }
     return out;
 }
 
 std::unique_ptr<Face> make_face(int which) { return which == 0 ? make_comet_face() : make_slosh_face(); }
+
+constexpr uint32_t kUiStack = 16384;
+constexpr UBaseType_t kUiPriority = 5;
+void ui_task(void*);
 
 }  // namespace
 
@@ -109,14 +116,22 @@ extern "C" void app_main() {
     // Network before anything that could fail on this board: the update page must come up
     // even if the panel code is wrong.
     hw::net_start();
+    // LVGL lives on core 1, away from WiFi and the HTTP server on core 0.
+    xTaskCreatePinnedToCore(ui_task, "ui", kUiStack, nullptr, kUiPriority, nullptr, 1);
+}
+
+namespace {
+
+void ui_task(void*) {
     if (!hw::display_init()) {
         ESP_LOGE(kTag, "no display; staying up for the update page");
-        for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
+        vTaskDelete(nullptr);
     }
 
     int face_index = 0;
     auto face = make_face(face_index);
     face->build(lv_screen_active());
+    hw::draw_profile_attach(lv_screen_active());
 
     lv_obj_t* info = lv_label_create(lv_layer_top());
     lv_obj_set_style_text_font(info, &font_bold_14, 0);
@@ -146,6 +161,7 @@ extern "C" void app_main() {
             lv_obj_clean(lv_screen_active());
             face = make_face(face_index);
             face->build(lv_screen_active());
+            hw::draw_profile_attach(lv_screen_active());
         }
 
         const hw::FrameTotals before = hw::display_totals();
@@ -154,6 +170,7 @@ extern "C" void app_main() {
         m.snap = sim::tour(t);
         m.state = machine.update(m.snap, t);
         m.state_age_s = t - machine.state_since_s();
+        hw::draw_profile_bucket(face_index * kStates + static_cast<int>(m.state));
         face->accel(sim::toolhead_ax(t), 0.0f);
         face->tick(m, dt);
 
@@ -162,7 +179,7 @@ extern "C" void app_main() {
         lv_label_set_text(info, line);
         const int64_t ticked = esp_timer_get_time();
 
-        const uint32_t wait = lv_timer_handler();
+        lv_timer_handler();
         const int64_t handled = esp_timer_get_time();
         if (now_us - last_log > 5000000) {
             last_log = now_us;
@@ -172,7 +189,10 @@ extern "C" void app_main() {
             last_report = now_us;
             hw::net_set_report(profile_report());
         }
-        vTaskDelay(pdMS_TO_TICKS(wait < 5 ? 5 : (wait > 30 ? 30 : wait)));
+        // The faces animate every frame, so pace the loop to the frame period rather than to
+        // LVGL's next timer. One tick at least, so lower-priority tasks on this core still run.
+        const int64_t left_us = kFramePeriodUs - (esp_timer_get_time() - now_us);
+        vTaskDelay(left_us > 1000 ? pdMS_TO_TICKS(left_us / 1000) : 1);
         const int64_t slept = esp_timer_get_time();
 
         Bucket& b = g_buckets[face_index][static_cast<int>(m.state)];
@@ -184,3 +204,5 @@ extern "C" void app_main() {
         add_frames(b.frames, hw::display_totals(), before);
     }
 }
+
+}  // namespace

@@ -71,8 +71,6 @@ void on_refr_event(lv_event_t* e) {
 
 void flush(lv_display_t* disp, const lv_area_t* area, uint8_t* px) {
     const int64_t t0 = esp_timer_get_time();
-    // The panel takes big-endian RGB565 over SPI.
-    lv_draw_sw_rgb565_swap(px, lv_area_get_size(area));
     esp_lcd_panel_draw_bitmap(g_panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, px);
     g_refr_px += lv_area_get_size(area);
     g_totals.flush_us += esp_timer_get_time() - t0;
@@ -184,7 +182,8 @@ lv_display_t* display_init() {
         ESP_LOGE(kTag, "no DMA memory for draw buffers");
         return nullptr;
     }
-    lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
+    // The panel takes big-endian RGB565 over SPI; rendering in that order needs no swap pass.
+    lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
     lv_display_set_buffers(disp, b1, b2, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flush);
     for (lv_event_code_t c : {LV_EVENT_REFR_START, LV_EVENT_REFR_READY, LV_EVENT_FLUSH_WAIT_START,
