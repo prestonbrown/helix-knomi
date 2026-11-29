@@ -3,6 +3,9 @@
 set(ROOT ${CMAKE_CURRENT_LIST_DIR}/../../..)
 idf_component_register(SRCS ${ROOT}/src/face_state.cpp ${ROOT}/src/palette.cpp
                             ${ROOT}/src/readout.cpp ${ROOT}/src/effects.cpp
+                            ${ROOT}/src/screensaver.cpp ${ROOT}/src/savers/fireflies.cpp
+                            ${ROOT}/src/savers/starfield.cpp ${ROOT}/src/savers/analog.cpp
+                            ${ROOT}/src/savers/orbits.cpp
                             ${ROOT}/src/faces/comet_ring.cpp ${ROOT}/src/faces/slosh.cpp
                             ${ROOT}/src/fonts/font_big_84.c ${ROOT}/src/fonts/font_bold_18.c
                             ${ROOT}/src/fonts/font_bold_14.c ${ROOT}/sim/scenario.cpp

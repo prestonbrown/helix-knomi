@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Particle effects that every face shares: the Done celebration and the Idle fireflies.
-// A face builds them in the layer order it wants and ticks them each frame; each one
+// The Done celebration that every face shares. A face builds it in the layer order it wants and ticks them each frame; each one
 // shows itself only in its own state.
 #pragma once
 
@@ -32,18 +31,6 @@ private:
     Particle p_[kCount];
     int next_ = 0;
     float timer_ = 0.0f;
-};
-
-// Glowing dots drifting around the face while Idle.
-class Fireflies {
-public:
-    void build(lv_obj_t* parent);
-    void tick(const FaceModel& m, float dt);
-
-private:
-    static constexpr int kCount = 22;
-    Particle p_[kCount];
-    bool seeded_ = false;
 };
 
 }  // namespace knomi::fx

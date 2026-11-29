@@ -208,9 +208,26 @@ restarts the access point.
 
 ## Idle screensavers
 
-Rewritten for a 240px circle, using HelixScreen's screensavers as inspiration (aqua,
-fireflies, starfield, analog and nixie clocks). Ship 4 to 6, with a setting to fix one or
-rotate them. They are re-implemented here, not shared.
+Rewritten for a 240px circle, using HelixScreen's screensavers as inspiration. They are
+re-implemented here, not shared. `src/screensaver.h` holds the base class, the name registry
+and "rotate"; each saver lives in `src/savers/`. A face owns one saver, chosen by name
+(`Face::set_screensaver`, default "rotate"), builds it between the background and the
+state widgets, and ticks it every frame. A saver shows itself only in Idle.
+
+| Name | Look | Clock readout |
+|---|---|---|
+| fireflies | Glowing dots drifting on loose loops | digital |
+| starfield | Stars stream out of the center and streak to the rim | digital |
+| analog | Tick-mark dial, hour and minute hands, continuously sweeping second hand | hidden |
+| orbits | Three faint rings with small bodies and short trails circling at different speeds | digital |
+
+"rotate" builds all four and cross-fades (1.2 s) to the next after 10 minutes of Idle time.
+Savers draw with a few small moving objects or one draw callback, with no full-screen
+effects, to stay light on the SPI panel. `FaceModel::clock_s` carries local seconds since
+midnight for the analog dial.
+
+Simulator: `knomi-sim --headless --still idle --frames --seconds 20 --saver analog --out DIR`
+(`--rotate-every S` shortens the rotation).
 
 ## Order of work (riskiest first)
 
