@@ -137,23 +137,26 @@ constexpr int kLogoSize = 150;
 
 void boot_logo() {
     constexpr int kRows = 10;
-    uint8_t* buf = static_cast<uint8_t*>(heap_caps_calloc(kSize * kRows, 2, MALLOC_CAP_DMA));
-    if (!buf) return;
-    for (int y = 0; y < kSize; y += kRows) {
-        esp_lcd_panel_draw_bitmap(g_panel, 0, y, kSize, y + kRows, buf);
-        vTaskDelay(1);  // the transfer reads `buf`; let it finish before the next queues
+    // Queued transfers read their buffer later, so nothing here is reused while one may be
+    // pending: the black rows share a buffer that is never written, and the logo goes out in
+    // slices of one copy of the whole image (each slice within the bus's transfer limit).
+    uint8_t* black = static_cast<uint8_t*>(heap_caps_calloc(kSize * kRows, 2, MALLOC_CAP_DMA));
+    const size_t logo_bytes = static_cast<size_t>(kLogoSize) * kLogoSize * 2;
+    uint8_t* logo = static_cast<uint8_t*>(heap_caps_malloc(logo_bytes, MALLOC_CAP_DMA));
+    if (black) {
+        for (int y = 0; y < kSize; y += kRows) esp_lcd_panel_draw_bitmap(g_panel, 0, y, kSize, y + kRows, black);
     }
-    if (kLogoEnd - kLogoStart == kLogoSize * kLogoSize * 2) {
+    if (logo && static_cast<size_t>(kLogoEnd - kLogoStart) == logo_bytes) {
+        std::memcpy(logo, kLogoStart, logo_bytes);
         const int x0 = (kSize - kLogoSize) / 2;
         for (int y = 0; y < kLogoSize; y += kRows) {
             const int rows = std::min(kRows, kLogoSize - y);
-            std::memcpy(buf, kLogoStart + y * kLogoSize * 2, rows * kLogoSize * 2);
-            esp_lcd_panel_draw_bitmap(g_panel, x0, x0 + y, x0 + kLogoSize, x0 + y + rows, buf);
-            vTaskDelay(1);
+            esp_lcd_panel_draw_bitmap(g_panel, x0, x0 + y, x0 + kLogoSize, x0 + y + rows, logo + y * kLogoSize * 2);
         }
     }
-    vTaskDelay(pdMS_TO_TICKS(50));
-    heap_caps_free(buf);
+    vTaskDelay(pdMS_TO_TICKS(60));  // every queued transfer has finished before the buffers go
+    heap_caps_free(black);
+    heap_caps_free(logo);
 }
 
 }  // namespace
@@ -190,11 +193,11 @@ void display_fade(int from_percent, int to_percent, int ms) {
     constexpr int kStepMs = 10;
     const int steps = std::max(1, ms / kStepMs);
     for (int i = 1; i <= steps; i++) {
-        // Eased, and squared because the eye sees backlight duty as far from linear.
+        // Eased in time, between the same duties display_set_brightness uses at either end.
         const float t = static_cast<float>(i) / steps;
         const float e = t * t * (3.0f - 2.0f * t);
         const float pct = from_percent + (to_percent - from_percent) * e;
-        const float duty = (pct / 100.0f) * (pct / 100.0f) * 1023.0f;
+        const float duty = pct * 1023.0f / 100.0f;
         ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, static_cast<uint32_t>(duty));
         ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
         vTaskDelay(pdMS_TO_TICKS(kStepMs));

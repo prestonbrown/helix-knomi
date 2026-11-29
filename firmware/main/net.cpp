@@ -120,13 +120,15 @@ void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
     }
 }
 
-// Tells joining phones where setup is, two ways: DHCP option 114 (RFC 8910), which Android
-// 11+ and iOS 14+ read to open the page directly, and this unit as the DNS server, so the
-// older "does example.com load" checks land on the redirect to /setup.
+// Tells joining phones where setup is, two ways: DHCP option 114 (RFC 8910) names the
+// captive-portal API (RFC 8908, served at /captive), which Android 11+ and iOS 14+ read to
+// open the setup page directly; and this unit as the DNS server, so the older "does
+// example.com load" checks land on the redirect to /setup. Safe mode serves neither page.
 void announce_portal() {
+    if (g_safe_mode) return;
     esp_netif_t* nif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
     if (!nif) return;
-    static char uri[] = "http://192.168.4.1/setup";
+    static char uri[] = "http://192.168.4.1/captive";
     esp_netif_dhcps_stop(nif);
     esp_netif_dhcps_option(nif, ESP_NETIF_OP_SET, ESP_NETIF_CAPTIVEPORTAL_URI, uri, sizeof uri - 1);
     dhcps_offer_t offer = OFFER_DNS;
@@ -204,6 +206,15 @@ function up(){const x=f.files[0];if(!x)return;p.textContent='Uploading '+x.size+
 fetch('/update',{method:'POST',body:x}).then(r=>r.text()).then(t=>p.textContent=t)
 .catch(e=>p.textContent='Failed: '+e)}
 </script></body></html>)HTML";
+
+// RFC 8908 captive-portal API: tells the phone it is captive and where the portal page is.
+esp_err_t get_captive(httpd_req_t* r) {
+    httpd_resp_set_type(r, "application/captive+json");
+    httpd_resp_set_hdr(r, "Cache-Control", "private");
+    const bool open = g_ap_mode && !g_safe_mode;
+    return httpd_resp_sendstr(r, open ? "{\"captive\":true,\"user-portal-url\":\"http://192.168.4.1/setup\"}"
+                                      : "{\"captive\":false}");
+}
 
 esp_err_t get_root(httpd_req_t* r) {
     // During setup the front door is the setup page. "/?status" still reaches this one.
@@ -433,6 +444,7 @@ void start_http() {
         {"/status", HTTP_GET, get_status, nullptr},
         {"/screenshot", HTTP_GET, get_screenshot, nullptr},
         {"/accel", HTTP_GET, get_accel, nullptr},
+        {"/captive", HTTP_GET, get_captive, nullptr},
         {"/update", HTTP_POST, post_update, nullptr},
         {"/wifi", HTTP_POST, post_wifi, nullptr},
         {"/api/restart", HTTP_POST, post_api_restart, nullptr},

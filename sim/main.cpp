@@ -109,8 +109,8 @@ public:
                 {"mainsailos", "192.168.1.163", 7125}, {"helixpi", "192.168.1.113", 7125}};
     }
     void rescan() override {}
-    void set_printer(const MenuPrinter&) override {}
-    void set_face(const std::string&) override {}
+    bool set_printer(const MenuPrinter&) override { return true; }
+    bool set_face(const std::string&) override { return true; }
     void set_saver(const std::string&) override {}
     void set_brightness(int) override {}
 };

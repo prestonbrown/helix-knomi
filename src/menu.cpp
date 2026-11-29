@@ -132,9 +132,9 @@ void Menu::show(Page page) {
             std::vector<Row> rows;
             const std::string cur = h->printer_host();
             for (const MenuPrinter& p : found)
-                rows.push_back({p.name, p.host == cur, [this, h, p] {
-                                    h->set_printer(p);
-                                    show(Page::Restarting);
+                rows.push_back({p.name, p.host == cur, [this, h, p, cur] {
+                                    if (p.host == cur) return show(Page::Main);
+                                    show(h->set_printer(p) ? Page::Restarting : Page::SaveFailed);
                                 }});
             rows.push_back({scanning ? "Searching..." : "Search again", false, [this, h] {
                                 h->rescan();
@@ -150,8 +150,7 @@ void Menu::show(Page page) {
             for (const char* f : {"comet", "slosh"})
                 rows.push_back({f[0] == 'c' ? "Comet" : "Slosh", cur == f, [this, h, f] {
                                     if (h->face() == f) return show(Page::Main);
-                                    h->set_face(f);
-                                    show(Page::Restarting);
+                                    show(h->set_face(f) ? Page::Restarting : Page::SaveFailed);
                                 }});
             rows.push_back({"Back", false, back});
             set_rows("Face", std::move(rows));
@@ -188,6 +187,9 @@ void Menu::show(Page page) {
         case Page::Restarting:
             set_rows("Saved. Restarting...", {});
             break;
+        case Page::SaveFailed:
+            set_rows("Could not save", {{"Back", false, back}});
+            break;
     }
 }
 
@@ -210,7 +212,8 @@ void Menu::tick(float dt, bool touching) {
     }
     // While discovery runs, the printer page fills in as printers turn up.
     refresh_s_ += dt;
-    if (page_ == Page::Printer && refresh_s_ >= 1.0f && !touching) {
+    // Not within a second of a touch: rebuilding as a finger lifts would swallow that tap.
+    if (page_ == Page::Printer && refresh_s_ >= 1.0f && !touching && idle_s_ >= 1.0f) {
         refresh_s_ = 0.0f;
         bool scanning = false;
         const size_t n = host_->printers(&scanning).size();

@@ -28,6 +28,9 @@
 #define BOARD_I2C_SCL 40
 #define BOARD_TOUCH_IRQ 41
 #define BOARD_TOUCH_RST 42
+#define BOARD_TOUCH_SWAP_XY 0
+#define BOARD_TOUCH_INVERT_X 0
+#define BOARD_TOUCH_INVERT_Y 0
 #define BOARD_LIS2DW_ADDR 0x19
 
 #define BOARD_BOOT_BUTTON 0
@@ -51,6 +54,10 @@
 #define BOARD_I2C_SCL 1
 #define BOARD_TOUCH_IRQ 17
 #define BOARD_TOUCH_RST 16
+// Raw CST816S coordinates into the panel's frame (the panel itself is mirrored in x).
+#define BOARD_TOUCH_SWAP_XY 0
+#define BOARD_TOUCH_INVERT_X 0
+#define BOARD_TOUCH_INVERT_Y 0
 #define BOARD_LIS2DW_ADDR 0x19
 
 #define BOARD_BOOT_BUTTON 0

@@ -8,8 +8,10 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "board.h"
 #include "boot_guard.h"
 #include "display.h"
 #include "draw_profile.h"
@@ -78,8 +80,7 @@ bool same_palette(const std::optional<Palette>& a, const std::optional<Palette>&
 // Host, port, face, screensaver and the done hold are fixed at boot; changing any of them
 // restarts the unit. Brightness, colors and the time zone apply live.
 bool needs_restart(const Settings& a, const Settings& b) {
-    return a.mr_host != b.mr_host || a.mr_port != b.mr_port || a.face != b.face || a.saver != b.saver ||
-           a.done_hold_min != b.done_hold_min;
+    return a.mr_host != b.mr_host || a.mr_port != b.mr_port || a.face != b.face || a.done_hold_min != b.done_hold_min;
 }
 
 // The second line of the "No printer" screen when none is configured: the network to join
@@ -94,6 +95,27 @@ std::string setup_hint() {
 TouchFrame g_touch;
 bool g_touch_held_over = false;
 
+// Raw controller coordinates into the panel's frame, per board.h. The same frame feeds the
+// gesture tracker and LVGL, so swipes and taps agree.
+void to_screen(TouchFrame* f) {
+#if BOARD_TOUCH_SWAP_XY
+    std::swap(f->x, f->y);
+#endif
+#if BOARD_TOUCH_INVERT_X
+    f->x = BOARD_LCD_SIZE - 1 - f->x;
+#endif
+#if BOARD_TOUCH_INVERT_Y
+    f->y = BOARD_LCD_SIZE - 1 - f->y;
+#endif
+    (void)f;
+}
+
+// With a pointer device, LVGL would let a swipe drag anything scrollable, the screen included.
+void pin_in_place(lv_obj_t* o) {
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) pin_in_place(lv_obj_get_child(o, i));
+}
+
 void read_touch(lv_indev_t*, lv_indev_data_t* data) {
     data->point.x = g_touch.x;
     data->point.y = g_touch.y;
@@ -101,15 +123,18 @@ void read_touch(lv_indev_t*, lv_indev_data_t* data) {
     data->state = g_touch.down && !g_touch_held_over ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
-void save_setting(const std::function<void(Settings&)>& change) {
-    Settings s = hw::settings_current();
-    change(s);
-    hw::settings_save(s);
+bool save_setting(const std::function<void(Settings&)>& change) {
+    const bool ok = hw::settings_update([&](Settings& s) {
+        change(s);
+        return true;
+    });
+    if (!ok) ESP_LOGE(kTag, "could not store a setting");
+    return ok;
 }
 
-// The on-screen menu's view of settings and discovery. Changes are saved and mirrored into
-// `applied` at once, so the settings poll does not take them for a change that needs an
-// automatic restart; printer and face changes schedule a planned restart instead.
+// The on-screen menu's view of settings and discovery. A change is saved first and mirrored
+// into `applied` only once stored, so the settings poll never sees a mismatch that would
+// trigger an automatic restart; printer and face changes schedule a planned restart instead.
 class DeviceMenuHost final : public MenuHost {
 public:
     DeviceMenuHost(Settings* applied, Face* face, int64_t* restart_at_us)
@@ -129,19 +154,22 @@ public:
     }
     void rescan() override { hw::discovery_request(); }
 
-    void set_printer(const MenuPrinter& p) override {
+    bool set_printer(const MenuPrinter& p) override {
+        if (!save_setting([&](Settings& s) {
+                s.mr_host = p.host;
+                s.mr_port = p.port;
+            }))
+            return false;
         applied_->mr_host = p.host;
         applied_->mr_port = p.port;
-        save_setting([&](Settings& s) {
-            s.mr_host = p.host;
-            s.mr_port = p.port;
-        });
         restart_soon();
+        return true;
     }
-    void set_face(const std::string& f) override {
+    bool set_face(const std::string& f) override {
+        if (!save_setting([&](Settings& s) { s.face = f; })) return false;
         applied_->face = f;
-        save_setting([&](Settings& s) { s.face = f; });
         restart_soon();
+        return true;
     }
     void set_saver(const std::string& n) override {
         if (Screensaver* saver = face_->screensaver()) saver->select(n);
@@ -149,13 +177,11 @@ public:
     }
     void set_brightness(int pct) override {
         hw::display_set_brightness(pct);
-        applied_->brightness = pct;
-        save_setting([&](Settings& s) { s.brightness = pct; });
+        if (save_setting([&](Settings& s) { s.brightness = pct; })) applied_->brightness = pct;
     }
 
     void remember_saver(const std::string& n) {
-        applied_->saver = n;
-        save_setting([&](Settings& s) { s.saver = n; });
+        if (save_setting([&](Settings& s) { s.saver = n; })) applied_->saver = n;
     }
 
 private:
@@ -326,6 +352,7 @@ void ui_main(void* arg) {
     Menu menu;
     menu.build(lv_layer_top());
     if (touch) {
+        pin_in_place(lv_screen_active());
         lv_indev_t* indev = lv_indev_create();
         lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
         lv_indev_set_read_cb(indev, read_touch);
@@ -378,6 +405,11 @@ void ui_main(void* arg) {
             if (cur.tz != applied.tz) apply_tz(cur.tz);
             applied.brightness = cur.brightness;
             applied.tz = cur.tz;
+            // The screensaver changes live, from the web page as well as from a swipe.
+            if (cur.saver != applied.saver) {
+                if (Screensaver* saver = face->screensaver()) saver->select(cur.saver);
+                applied.saver = cur.saver;
+            }
             applied.colors = cur.colors;
             if (applied.mr_host.empty()) latest.host = setup_hint();
             // A code to scan whenever setup is the next step: the setup network while it is up,
@@ -421,6 +453,7 @@ void ui_main(void* arg) {
 
         TouchFrame tf;
         if (touch && hw::cst816s_read(&tf)) {
+            to_screen(&tf);
             g_touch = tf;
             const Gesture g = gestures.update(tf, static_cast<uint32_t>(now_us / 1000));
             Screensaver* saver = face->screensaver();
@@ -433,7 +466,8 @@ void ui_main(void* arg) {
                        saver && !menu.is_open()) {
                 saver->step(g == Gesture::SwipeLeft ? 1 : -1);
                 saver->set_auto_rotate(false);
-                const std::string chosen = saver->current_name();
+                const char* name = saver->current_name();
+                const std::string chosen = name ? name : "rotate";
                 toast.show(saver_title(chosen));
                 ESP_LOGI(kTag, "swipe %s: screensaver %s", g == Gesture::SwipeLeft ? "left" : "right", chosen.c_str());
                 menu_host.remember_saver(chosen);

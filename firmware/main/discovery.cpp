@@ -27,9 +27,10 @@ constexpr uint16_t kMoonrakerPort = 7125;
 constexpr int kMdnsMoonrakerMs = 2500;
 constexpr int kMdnsHttpMs = 1500;
 constexpr size_t kMaxHttpProbes = 10;
-// Probes in flight at once. lwIP's ARP table has 10 entries and every probe to a new address
-// needs one, so more than this evicts lookups still waiting for a reply and misses hosts.
-constexpr int kWindow = 7;
+// Probes in flight at once. Each needs a socket (shared with the web server, which a phone on
+// the setup page is using at the same time) and an entry in lwIP's 10-entry ARP table, where a
+// wider window would evict the printer's and the gateway's entries.
+constexpr int kWindow = 4;
 // How long a probe waits for a connection. Printers on WiFi doze between packets and can
 // take several hundred milliseconds to answer the address lookup.
 constexpr int kProbeMs = 900;
@@ -111,15 +112,15 @@ std::string moonraker_hostname(const std::string& ip, uint16_t port) {
     return out;
 }
 
-// One connection attempt to port 7125 on every other address of a /24 or smaller subnet,
-// kWindow in flight at a time, each given kProbeMs. Returns the addresses that accepted.
+// One connection attempt to port 7125 on every other address of the subnet, kWindow in
+// flight at a time, each given kProbeMs. A network larger than a /24 (some mesh routers hand
+// out a /22 or wider) is swept around the /24 holding this unit, where printers on the same
+// router usually are. Returns the addresses that accepted.
 std::vector<std::string> sweep(uint32_t ip, uint32_t mask) {
     std::vector<std::string> open;
+    if (~mask > kMaxHosts + 1) mask = 0xFFFFFF00u;
     const uint32_t net = ip & mask, span = ~mask;
-    if (span < 2 || span - 1 > kMaxHosts) {
-        ESP_LOGI(kTag, "subnet of %lu addresses is too large to sweep", static_cast<unsigned long>(span + 1));
-        return open;
-    }
+    if (span < 2) return open;
     {
         std::lock_guard<std::mutex> l(g_mu);
         g_state.total = span - 1;
@@ -283,13 +284,18 @@ void task(void*) {
             passes = 2;
         } else {
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-            if (!station_has_ip()) continue;
+            if (!station_has_ip()) {
+                std::lock_guard<std::mutex> l(g_mu);
+                g_state.scanning = false;  // discovery_request set it
+                continue;
+            }
         }
         {
             std::lock_guard<std::mutex> l(g_mu);
             g_state.scanning = true;
         }
         for (int i = 0; i < passes; i++) scan();
+        ulTaskNotifyTake(pdTRUE, 0);  // a request made during these passes is answered by them
         std::lock_guard<std::mutex> l(g_mu);
         g_state.scanning = false;
         g_last_end_us = esp_timer_get_time();
@@ -311,6 +317,8 @@ void discovery_request() {
     {
         std::lock_guard<std::mutex> l(g_mu);
         if (g_state.scanning || (g_last_end_us && esp_timer_get_time() - g_last_end_us < kRescanGapUs)) return;
+        // Reported at once, so a page that asked does not read "not scanning" before the task wakes.
+        g_state.scanning = true;
     }
     xTaskNotifyGive(g_task);
 }

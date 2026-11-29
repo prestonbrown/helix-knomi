@@ -67,8 +67,8 @@ say('dmsg',d.scanning?'Looking for printers... '+pct+'%'+(a.length?' Tap one to 
 a.length?'Tap one to use it:':'None found. Enter the address below.');
 $('list').innerHTML=a.map((p,i)=>'<div class=pick onclick="pick('+i+')">'+esc(p.name)+
 '<small>'+esc(p.host)+':'+p.port+'</small></div>').join('');window.found=a;
-if(d.scanning||q)setTimeout(dpoll,1500)}).catch(()=>{say('dmsg','Search failed. Enter the address below.',1);
-if(q)setTimeout(dpoll,3000)})}
+window.derr=0;if(d.scanning)setTimeout(dpoll,1500)}).catch(()=>{if(++window.derr>5)
+return say('dmsg','Search failed. Enter the address below.',1);setTimeout(()=>dpoll(q),2000)})}
 function pick(i){const p=window.found[i];$('host').value=p.host;$('port').value=p.port}
 </script>
 )HTML";
@@ -224,11 +224,11 @@ esp_err_t get_api_settings(httpd_req_t* r) { return send_json(r, to_json(setting
 esp_err_t post_api_settings(httpd_req_t* r) {
     std::string body;
     if (!read_body(r, &body)) return send_error(r, "request body missing or too large");
-    Settings s = settings_current();
     std::string err;
-    if (!apply_json(s, body.c_str(), &err)) return send_error(r, err);
-    if (!settings_save(s)) return send_error(r, "could not store the settings");
-    ESP_LOGI(kTag, "settings saved: %s", to_json(s).c_str());
+    const bool saved = settings_update([&](Settings& s) { return apply_json(s, body.c_str(), &err); });
+    if (!err.empty()) return send_error(r, err);
+    if (!saved) return send_error(r, "could not store the settings");
+    ESP_LOGI(kTag, "settings saved: %s", to_json(settings_current()).c_str());
     return send_json(r, to_json(settings_current()));
 }
 

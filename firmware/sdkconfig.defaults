@@ -24,4 +24,5 @@ CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
 # The HTTP server alone takes 9 (listen, control, 7 sessions); the websocket, the update
 # download, discovery probes and captive DNS need their own.
-CONFIG_LWIP_MAX_SOCKETS=16
+CONFIG_LWIP_MAX_SOCKETS=20
+CONFIG_LWIP_SO_LINGER=y

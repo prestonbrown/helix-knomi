@@ -80,6 +80,15 @@ bool settings_save(const Settings& in) {
     return true;
 }
 
+std::mutex g_update_mu;
+
+bool settings_update(const std::function<bool(Settings&)>& change) {
+    std::lock_guard<std::mutex> l(g_update_mu);
+    Settings s = settings_current();
+    if (!change(s)) return false;
+    return settings_save(s);
+}
+
 Settings settings_current() {
     {
         std::lock_guard<std::mutex> l(g_mu);

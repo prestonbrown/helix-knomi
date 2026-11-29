@@ -31,16 +31,17 @@ public:
     // What discovery has found so far; *scanning says whether it is still looking.
     virtual std::vector<MenuPrinter> printers(bool* scanning) = 0;
     virtual void rescan() = 0;
-    // The printer and face are read at boot, so these two save and restart the unit.
-    virtual void set_printer(const MenuPrinter& p) = 0;
-    virtual void set_face(const std::string& face) = 0;
+    // The printer and face are read at boot, so these two save and restart the unit. False
+    // when the setting could not be stored (nothing restarts then).
+    virtual bool set_printer(const MenuPrinter& p) = 0;
+    virtual bool set_face(const std::string& face) = 0;
     virtual void set_saver(const std::string& saver) = 0;
     virtual void set_brightness(int percent) = 0;
 };
 
 class Menu {
 public:
-    enum class Page { Main, Printer, Face, Saver, Brightness, Restarting };
+    enum class Page { Main, Printer, Face, Saver, Brightness, Restarting, SaveFailed };
 
     // Builds hidden on `parent` (normally lv_layer_top()).
     void build(lv_obj_t* parent);
