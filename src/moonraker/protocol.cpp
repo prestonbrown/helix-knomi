@@ -130,6 +130,7 @@ int Session::send(const char* method, void* params_owned, Kind kind, const std::
 void Session::on_connected() {
     pending_.clear();
     outgoing_.clear();
+    info_asked_s_ = -1.0f;
 
     cJSON* ident = cJSON_CreateObject();
     cJSON_AddStringToObject(ident, "client_name", kClientName);
@@ -145,6 +146,7 @@ void Session::on_connected() {
 Changes Session::on_disconnected() {
     pending_.clear();
     outgoing_.clear();
+    info_asked_s_ = -1.0f;
     const PrinterSnapshot before = snap_;
     PrinterSnapshot fresh;
     fresh.klippy = KlippyState::Disconnected;
@@ -212,6 +214,26 @@ std::vector<Outgoing> Session::take_outgoing() {
 }
 
 void Session::send_failed(int id) { pending_.erase(id); }
+
+bool Session::info_pending() const {
+    for (const auto& [id, p] : pending_) {
+        if (p.kind == Kind::ServerInfo) return true;
+    }
+    return false;
+}
+
+bool Session::poll(float now_s) {
+    const bool waiting = snap_.klippy == KlippyState::Startup || snap_.klippy == KlippyState::Disconnected;
+    if (!waiting || info_pending()) return false;
+    if (info_asked_s_ < 0.0f) {
+        info_asked_s_ = now_s;
+        return false;
+    }
+    if (now_s - info_asked_s_ < kInfoPollS) return false;
+    info_asked_s_ = now_s;
+    send("server.info", nullptr, Kind::ServerInfo);
+    return true;
+}
 
 void Session::rebuild() {
     snap_.progress = clamp01(display_progress_ > 0.0f ? display_progress_ : sdcard_progress_);

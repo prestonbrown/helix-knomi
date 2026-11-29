@@ -253,6 +253,37 @@ TEST("server.info with Klippy shut down or in error still subscribes, for its me
     }
 }
 
+TEST("while Klippy starts up, server.info is asked again and finds it in error") {
+    Session s;
+    s.on_connected();
+    respond(s, id_for(s.take_outgoing(), "server.info"), "server_info_startup.json");
+    s.take_outgoing();
+    CHECK(!s.poll(10.0f));
+    CHECK(!s.poll(10.0f + Session::kInfoPollS - 0.5f));
+    CHECK(s.poll(10.0f + Session::kInfoPollS));
+    const auto out = s.take_outgoing();
+    CHECK(out.size() == 1);
+    const int info = id_for(out, "server.info");
+    CHECK(info > 0);
+    // One question at a time.
+    CHECK(!s.poll(100.0f));
+    respond_text(s, info, server_info_in("error"));
+    CHECK(s.snapshot().klippy == KlippyState::Error);
+    CHECK(id_for(s.take_outgoing(), "printer.objects.subscribe") > 0);
+    CHECK(!s.poll(200.0f));
+}
+
+TEST("a ready Klippy is not polled, and a disconnected one is") {
+    std::vector<Outgoing> sent;
+    Session s = ready_session(&sent);
+    CHECK(!s.poll(0.0f));
+    CHECK(!s.poll(100.0f));
+    feed_fixture(s, "notify_klippy_disconnected.json");
+    CHECK(!s.poll(200.0f));
+    CHECK(s.poll(200.0f + Session::kInfoPollS));
+    CHECK(id_for(s.take_outgoing(), "server.info") > 0);
+}
+
 TEST("a request the transport could not send is no longer awaited") {
     Session s;
     s.on_connected();

@@ -50,6 +50,13 @@ public:
     // Queue a read of the helixscreen/theme database entry.
     void request_theme();
 
+    // Call every few hundred ms while connected, with any steady clock. While Klippy starts
+    // up or is away from Moonraker, asks server.info again every kInfoPollS: Moonraker
+    // announces Klippy becoming ready but not Klippy failing into an error, so only a
+    // fresh server.info finds that. Returns true when it queued a request.
+    bool poll(float now_s);
+    static constexpr float kInfoPollS = 2.0f;
+
     // Requests to send now, oldest first. Empties the queue.
     std::vector<Outgoing> take_outgoing();
     // The transport could not send request `id`; no answer will come, so stop waiting.
@@ -83,7 +90,10 @@ private:
     bool apply_theme(const void* root);
     void rebuild();
 
+    bool info_pending() const;
+
     int next_id_ = 1;
+    float info_asked_s_ = -1.0f;  // when poll() last asked server.info; below 0 before it has a time
     std::map<int, Pending> pending_;
     std::vector<Outgoing> outgoing_;
 

@@ -217,6 +217,12 @@ void MoonrakerWs::run() {
                 }
                 flush_outgoing();
             }
+            bool asked;
+            {
+                std::lock_guard<std::mutex> lock(mu_);
+                asked = session_.poll(static_cast<float>(now) / 1000.0f);
+            }
+            if (asked) flush_outgoing();
         }
 
         const bool attempt_stalled = client_ && !connected_ && now - attempt_ms > kConnectTimeoutMs;
