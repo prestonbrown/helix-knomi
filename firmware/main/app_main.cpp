@@ -38,6 +38,28 @@ extern "C" void app_main() {
     }
     ESP_ERROR_CHECK(err);
 
+#ifdef KNOMI_SELF_OTA_TEST
+    // Bootloader proof without a network: from app0, copy this image into the other slot
+    // through the OTA API, select it and restart. Booting from app1 shows the bootloader
+    // honors otadata written by this IDF.
+    if (run && run->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0) {
+        const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
+        esp_ota_handle_t h;
+        static uint8_t buf[4096];
+        ESP_ERROR_CHECK(esp_ota_begin(next, OTA_SIZE_UNKNOWN, &h));
+        for (size_t off = 0; off < run->size; off += sizeof buf) {
+            ESP_ERROR_CHECK(esp_partition_read(run, off, buf, sizeof buf));
+            ESP_ERROR_CHECK(esp_ota_write(h, buf, sizeof buf));
+        }
+        ESP_ERROR_CHECK(esp_ota_end(h));
+        ESP_ERROR_CHECK(esp_ota_set_boot_partition(next));
+        ESP_LOGI(kTag, "self-OTA test: copied into %s, restarting", next->label);
+        vTaskDelay(pdMS_TO_TICKS(200));
+        esp_restart();
+    }
+    ESP_LOGI(kTag, "self-OTA test: running from %s", run ? run->label : "?");
+#endif
+
     // Network before anything that could fail on this board: the update page must come up
     // even if the panel code is wrong.
     hw::net_start();
