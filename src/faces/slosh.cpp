@@ -4,6 +4,7 @@
 // heating), and the surface tilts and waves with the toolhead's acceleration from the
 // KNOMI 2's LIS2DW12. Paused drains the liquid to the warning color, Done fills it, Error
 // empties it behind a red wash, Idle shows the screensaver.
+#include <algorithm>
 #include <cmath>
 
 #include "../effects.h"
@@ -62,8 +63,19 @@ public:
         level_ += (target_level(m) - level_) * std::fmin(1.0f, dt * 2.0f);
         // The surface once per frame; the draw runs once per band of the screen.
         const float base = kSize - 6 - level_ * (kSize - 12);
-        for (int i = 0; i < kDrawCols; i++) surface_y_[i] = base + surface_at(i * kStrip + kStrip * 0.5f);
-        lv_obj_invalidate(tank_);
+        float top = kSize;
+        for (int i = 0; i < kDrawCols; i++) {
+            surface_y_[i] = base + surface_at(i * kStrip + kStrip * 0.5f);
+            top = std::fmin(top, surface_y_[i]);
+        }
+        // Redraw from the highest surface point (this frame's or last frame's) down, or the
+        // whole tank when the state changes (the heating target line sits at the top).
+        const int top_row = static_cast<int>(top) - 4;
+        lv_area_t dirty = {0, std::max(0, std::min(top_row, last_top_row_)), kSize - 1, kSize - 1};
+        if (m.state != last_state_) dirty.y1 = 0;
+        lv_obj_invalidate_area(tank_, &dirty);
+        last_top_row_ = top_row;
+        last_state_ = m.state;
 
         lv_opa_t tint = LV_OPA_TRANSP;
         if (m.state == FaceState::Error) tint = 110;
@@ -209,6 +221,8 @@ private:
     uint32_t color_ = 0;
     float hgt_[kCols] = {};
     float surface_y_[kDrawCols] = {};  // screen y of each drawn column's top
+    int last_top_row_ = 0;
+    FaceState last_state_ = FaceState::Offline;
     float vel_[kCols] = {};
     float tilt_ = 0.0f, ax_ = 0.0f, level_ = 0.0f;
 };
