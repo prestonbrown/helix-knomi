@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <cmath>
+#include <fstream>
+#include <sstream>
+
+#include "check.h"
+#include "moonraker/protocol.h"
+
+using namespace knomi;
+using namespace knomi::mr;
+
+namespace {
+
+std::string fixture(const char* name) {
+    std::ifstream f(std::string(KNOMI_FIXTURE_DIR) + "/" + name);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+Changes feed(Session& s, const std::string& text) { return s.handle_message(text.data(), text.size()); }
+Changes feed_fixture(Session& s, const char* name) { return feed(s, fixture(name)); }
+
+// Answers request `id` with a fixture that holds a bare {"result": ...} or {"error": ...}.
+Changes respond(Session& s, int id, const char* name) {
+    std::string body = fixture(name);
+    const size_t brace = body.find('{');
+    body.insert(brace + 1, "\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + ",");
+    return feed(s, body);
+}
+
+bool contains(const std::string& hay, const char* needle) { return hay.find(needle) != std::string::npos; }
+
+// The id the session gave the (only) queued request that mentions `method`.
+int id_for(const std::vector<std::string>& out, const char* method) {
+    for (const auto& r : out) {
+        if (!contains(r, method)) continue;
+        const size_t at = r.rfind("\"id\":");
+        return std::atoi(r.c_str() + at + 5);
+    }
+    return -1;
+}
+
+bool near(float a, float b) { return std::fabs(a - b) < 0.001f; }
+
+// A session past connect, with Klippy ready and the idle fixture applied.
+Session ready_session(std::vector<std::string>* sent = nullptr) {
+    Session s;
+    s.on_connected();
+    auto out = s.take_outgoing();
+    respond(s, id_for(out, "server.info"), "server_info.json");
+    auto more = s.take_outgoing();
+    respond(s, id_for(more, "printer.objects.subscribe"), "query_idle.json");
+    if (sent) *sent = more;
+    return s;
+}
+
+}  // namespace
+
+TEST("connect identifies, asks server.info and reads the theme") {
+    Session s;
+    s.on_connected();
+    const auto out = s.take_outgoing();
+    CHECK(out.size() == 3);
+    CHECK(contains(out[0], "\"method\":\"server.connection.identify\""));
+    CHECK(contains(out[0], "\"client_name\":\"helix-knomi\""));
+    CHECK(contains(out[0], "\"type\":\"display\""));
+    CHECK(contains(out[1], "\"method\":\"server.info\""));
+    CHECK(contains(out[2], "\"method\":\"server.database.get_item\""));
+    CHECK(contains(out[2], "\"namespace\":\"helixscreen\""));
+    CHECK(contains(out[2], "\"key\":\"theme\""));
+    CHECK(s.take_outgoing().empty());
+    CHECK(s.snapshot().klippy == KlippyState::Disconnected);
+}
+
+TEST("server.info with Klippy ready queues the full subscription") {
+    Session s;
+    s.on_connected();
+    const int info_id = id_for(s.take_outgoing(), "server.info");
+    const Changes c = respond(s, info_id, "server_info.json");
+    CHECK(c.snapshot);
+    CHECK(s.snapshot().klippy == KlippyState::Ready);
+    const auto out = s.take_outgoing();
+    CHECK(out.size() == 1);
+    CHECK(contains(out[0], "\"method\":\"printer.objects.subscribe\""));
+    for (const char* obj : {"\"print_stats\":[\"state\",\"filename\",\"print_duration\",\"message\",\"info\"]",
+                            "\"display_status\":[\"progress\"]", "\"virtual_sdcard\":[\"progress\",\"is_active\"]",
+                            "\"extruder\":[\"temperature\",\"target\"]", "\"heater_bed\":[\"temperature\",\"target\"]",
+                            "\"webhooks\":[\"state\",\"state_message\"]"}) {
+        CHECK(contains(out[0], obj));
+    }
+}
+
+TEST("server.info while Klippy starts up does not subscribe") {
+    Session s;
+    s.on_connected();
+    respond(s, id_for(s.take_outgoing(), "server.info"), "server_info_startup.json");
+    CHECK(s.snapshot().klippy == KlippyState::Startup);
+    CHECK(s.take_outgoing().empty());
+}
+
+TEST("the captured idle query reads as an idle, ready printer") {
+    Session s = ready_session();
+    const PrinterSnapshot& p = s.snapshot();
+    CHECK(p.klippy == KlippyState::Ready);
+    CHECK(p.job == JobState::Standby);
+    CHECK(near(p.nozzle, 24.25f));
+    CHECK(near(p.bed, 23.55f));
+    CHECK(p.nozzle_target == 0.0f && p.bed_target == 0.0f);
+    CHECK(p.progress == 0.0f);
+    CHECK(p.layer == 0 && p.layer_total == 0);
+    CHECK(p.message.empty());
+}
+
+TEST("a printing update fills job, temperatures and layers, and asks for metadata") {
+    Session s = ready_session();
+    const Changes c = feed_fixture(s, "notify_printing.json");
+    CHECK(c.snapshot);
+    const PrinterSnapshot& p = s.snapshot();
+    CHECK(p.job == JobState::Printing);
+    CHECK(near(p.progress, 0.12f));
+    CHECK(near(p.nozzle, 214.8f) && near(p.nozzle_target, 215.0f));
+    CHECK(near(p.bed, 59.9f) && near(p.bed_target, 60.0f));
+    CHECK(p.layer == 4 && p.layer_total == 30);
+    CHECK(near(p.print_duration_s, 312.5f));
+    const auto out = s.take_outgoing();
+    CHECK(out.size() == 1);
+    CHECK(contains(out[0], "\"method\":\"server.files.metadata\""));
+    CHECK(contains(out[0], "2020_Stealth_Profile_Cover_ABS_1h39m.gcode"));
+}
+
+TEST("metadata supplies the slicer estimate") {
+    Session s = ready_session();
+    feed_fixture(s, "notify_printing.json");
+    const int id = id_for(s.take_outgoing(), "server.files.metadata");
+    const Changes c = respond(s, id, "metadata.json");
+    CHECK(c.snapshot);
+    CHECK(near(s.snapshot().slicer_estimate_s, 5950.0f));
+}
+
+TEST("metadata for a file the job has left is dropped") {
+    Session s = ready_session();
+    feed_fixture(s, "notify_printing.json");
+    const int id = id_for(s.take_outgoing(), "server.files.metadata");
+    feed(s, R"({"method":"notify_status_update","params":[{"print_stats":{"filename":"other.gcode"}},1]})");
+    const Changes c = respond(s, id, "metadata.json");
+    CHECK(!c.snapshot);
+    CHECK(s.snapshot().slicer_estimate_s == 0.0f);
+}
+
+TEST("the same filename does not refetch metadata") {
+    Session s = ready_session();
+    feed_fixture(s, "notify_printing.json");
+    s.take_outgoing();
+    feed_fixture(s, "notify_printing.json");
+    CHECK(s.take_outgoing().empty());
+}
+
+TEST("metadata layer_count stands in when Klipper reports no total layer") {
+    Session s = ready_session();
+    feed_fixture(s, "notify_printing.json");
+    feed(s, R"({"method":"notify_status_update","params":[{"print_stats":{"info":{"total_layer":null,"current_layer":null}}},1]})");
+    CHECK(s.snapshot().layer_total == 0);
+    respond(s, id_for(s.take_outgoing(), "server.files.metadata"), "metadata.json");
+    CHECK(s.snapshot().layer_total == 30);
+}
+
+TEST("a partial update changes only what it names") {
+    Session s = ready_session();
+    feed_fixture(s, "notify_printing.json");
+    const Changes c = feed_fixture(s, "notify_partial_temp.json");
+    CHECK(c.snapshot);
+    CHECK(near(s.snapshot().nozzle, 215.3f));
+    CHECK(near(s.snapshot().nozzle_target, 215.0f));
+    CHECK(near(s.snapshot().bed, 59.9f));
+    CHECK(s.snapshot().job == JobState::Printing);
+    CHECK(near(s.snapshot().progress, 0.12f));
+}
+
+TEST("an update that repeats the current values reports no change") {
+    Session s = ready_session();
+    feed_fixture(s, "notify_partial_temp.json");
+    const Changes c = feed_fixture(s, "notify_partial_temp.json");
+    CHECK(!c.snapshot);
+}
+
+TEST("paused carries Klipper's message") {
+    Session s = ready_session();
+    feed_fixture(s, "notify_printing.json");
+    feed_fixture(s, "notify_paused.json");
+    CHECK(s.snapshot().job == JobState::Paused);
+    CHECK(s.snapshot().message == "Filament runout on T0");
+}
+
+TEST("a webhooks shutdown shows its state message") {
+    Session s = ready_session();
+    feed_fixture(s, "notify_webhooks_shutdown.json");
+    CHECK(s.snapshot().klippy == KlippyState::Shutdown);
+    CHECK(s.snapshot().message == "Lost communication with MCU 'mcu'");
+}
+
+TEST("the progress falls back to the file position when M73 is silent") {
+    Session s = ready_session();
+    s.take_outgoing();
+    s.on_connected();
+    respond(s, id_for(s.take_outgoing(), "server.info"), "server_info.json");
+    respond(s, id_for(s.take_outgoing(), "printer.objects.subscribe"), "query_printing.json");
+    CHECK(s.snapshot().job == JobState::Printing);
+    CHECK(near(s.snapshot().progress, 0.05f));
+}
+
+TEST("klippy ready notification resubscribes and rereads the theme") {
+    Session s = ready_session();
+    feed_fixture(s, "notify_klippy_shutdown.json");
+    CHECK(s.snapshot().klippy == KlippyState::Shutdown);
+    const Changes c = feed_fixture(s, "notify_klippy_ready.json");
+    CHECK(c.snapshot);
+    CHECK(s.snapshot().klippy == KlippyState::Ready);
+    const auto out = s.take_outgoing();
+    CHECK(out.size() == 2);
+    CHECK(id_for(out, "printer.objects.subscribe") > 0);
+    CHECK(id_for(out, "server.database.get_item") > 0);
+}
+
+TEST("klippy disconnected notification marks the printer disconnected") {
+    Session s = ready_session();
+    const Changes c = feed_fixture(s, "notify_klippy_disconnected.json");
+    CHECK(c.snapshot);
+    CHECK(s.snapshot().klippy == KlippyState::Disconnected);
+}
+
+TEST("losing the socket resets the printer but keeps the host") {
+    Session s = ready_session();
+    s.set_host("voron.local");
+    feed_fixture(s, "notify_printing.json");
+    const Changes c = s.on_disconnected();
+    CHECK(c.snapshot);
+    const PrinterSnapshot& p = s.snapshot();
+    CHECK(p.klippy == KlippyState::Disconnected);
+    CHECK(p.job == JobState::Standby);
+    CHECK(p.nozzle == 0.0f && p.layer_total == 0);
+    CHECK(p.host == "voron.local");
+    // The same file after a reconnect asks for its metadata again.
+    s.on_connected();
+    respond(s, id_for(s.take_outgoing(), "server.info"), "server_info.json");
+    s.take_outgoing();
+    feed_fixture(s, "notify_printing.json");
+    CHECK(id_for(s.take_outgoing(), "server.files.metadata") > 0);
+}
+
+TEST("garbage and unknown frames change nothing") {
+    Session s = ready_session();
+    CHECK(!feed(s, "not json").snapshot);
+    CHECK(!feed(s, "[1,2,3]").snapshot);
+    CHECK(!feed(s, R"({"method":"notify_proc_stat_update","params":[{}]})").snapshot);
+    CHECK(!feed(s, R"({"id":9999,"result":{}})").snapshot);
+    CHECK(s.snapshot().klippy == KlippyState::Ready);
+}
+
+TEST("the theme entry maps onto the palette") {
+    Session s;
+    s.on_connected();
+    const int id = id_for(s.take_outgoing(), "server.database.get_item");
+    const Changes c = respond(s, id, "theme_ok.json");
+    CHECK(c.palette);
+    CHECK(s.palette().has_value());
+    const Palette p = *s.palette();
+    CHECK(p.primary == 0xFF6A00);
+    CHECK(p.secondary == 0x00B4D8);
+    CHECK(p.success == 0x2ECC71);
+    CHECK(p.warning == 0xF1C40F);
+    CHECK(p.danger == 0xE74C3C);
+    CHECK(p.info == 0x3498DB);
+    CHECK(p.screen_bg == 0x101418);
+    CHECK(p.text == 0xECEFF4);
+}
+
+TEST("rereading an unchanged theme reports no change") {
+    Session s;
+    s.request_theme();
+    respond(s, id_for(s.take_outgoing(), "get_item"), "theme_ok.json");
+    s.request_theme();
+    const Changes c = respond(s, id_for(s.take_outgoing(), "get_item"), "theme_ok.json");
+    CHECK(!c.palette);
+}
+
+TEST("a missing theme entry means no HelixScreen palette") {
+    Session s;
+    s.request_theme();
+    respond(s, id_for(s.take_outgoing(), "get_item"), "theme_ok.json");
+    CHECK(s.palette().has_value());
+    s.request_theme();
+    const Changes c = respond(s, id_for(s.take_outgoing(), "get_item"), "theme_get.json");
+    CHECK(c.palette);
+    CHECK(!s.palette().has_value());
+}
+
+TEST("the captured 404 from the Voron leaves no palette") {
+    Session s;
+    s.on_connected();
+    const Changes c = respond(s, id_for(s.take_outgoing(), "get_item"), "theme_get.json");
+    CHECK(!c.palette);
+    CHECK(!s.palette().has_value());
+}
+
+TEST("an unknown theme version is ignored") {
+    Session s;
+    s.request_theme();
+    respond(s, id_for(s.take_outgoing(), "get_item"), "theme_ok.json");
+    s.request_theme();
+    const Changes c = respond(s, id_for(s.take_outgoing(), "get_item"), "theme_v2.json");
+    CHECK(!c.palette);
+    CHECK(s.palette()->primary == 0xFF6A00);
+}
+
+TEST("a transient database error keeps the palette") {
+    Session s;
+    s.request_theme();
+    respond(s, id_for(s.take_outgoing(), "get_item"), "theme_ok.json");
+    s.request_theme();
+    const Changes c = respond(s, id_for(s.take_outgoing(), "get_item"), "theme_error_500.json");
+    CHECK(!c.palette);
+    CHECK(s.palette().has_value());
+}
+
+TEST("a theme with a bad or missing slot keeps the default for that slot") {
+    Session s;
+    s.request_theme();
+    respond(s, id_for(s.take_outgoing(), "get_item"), "theme_partial.json");
+    const Palette def;
+    CHECK(s.palette()->primary == 0x112233);
+    CHECK(s.palette()->danger == def.danger);
+    CHECK(s.palette()->text == def.text);
+}
+
+TEST("hex colors parse strictly") {
+    uint32_t v = 7;
+    CHECK(parse_hex_color("#0a1B2c", v) && v == 0x0A1B2C);
+    v = 7;
+    CHECK(!parse_hex_color("0a1b2c", v));
+    CHECK(!parse_hex_color("#0a1b2", v));
+    CHECK(!parse_hex_color("#0a1b2g", v));
+    CHECK(!parse_hex_color(nullptr, v));
+    CHECK(v == 7);
+}

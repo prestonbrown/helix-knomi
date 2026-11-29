@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","method":"notify_status_update","params":[{"extruder":{"temperature":215.3}},522901.2]}

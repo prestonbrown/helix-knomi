@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","method":"notify_status_update","params":[{"print_stats":{"state":"paused","message":"Filament runout on T0"}},522950.0]}
