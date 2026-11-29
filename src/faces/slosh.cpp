@@ -19,6 +19,7 @@ namespace {
 constexpr int kSize = 240;
 constexpr int kCols = 40;          // simulated surface columns
 constexpr int kStrip = 3;          // drawn column width in pixels
+constexpr int kDrawCols = (kSize + kStrip - 1) / kStrip;
 constexpr int kBubbles = 9;
 
 class SloshFace final : public Face {
@@ -59,6 +60,9 @@ public:
 
         step_water(dt);
         level_ += (target_level(m) - level_) * std::fmin(1.0f, dt * 2.0f);
+        // The surface once per frame; the draw runs once per band of the screen.
+        const float base = kSize - 6 - level_ * (kSize - 12);
+        for (int i = 0; i < kDrawCols; i++) surface_y_[i] = base + surface_at(i * kStrip + kStrip * 0.5f);
         lv_obj_invalidate(tank_);
 
         lv_opa_t tint = LV_OPA_TRANSP;
@@ -156,7 +160,7 @@ private:
             // color at the bottom, under a soft highlight joining the column centers.
             float prev_y = 0.0f;
             for (int x = 0; x < kSize; x += kStrip) {
-                const float y = base + surface_at(x + kStrip * 0.5f);
+                const float y = surface_y_[x / kStrip];
                 const int top = y < 0.0f ? 0 : static_cast<int>(y);
                 if (top <= kSize - 1) px::column(pix, x, x + kStrip - 1, top, kSize - 1, color_, deep);
                 if (x > 0) px::line(pix, x - kStrip * 0.5f, prev_y, x + kStrip * 0.5f, y, 2.0f, 0xFFFFFF, 90);
@@ -204,6 +208,7 @@ private:
     FaceModel model_;
     uint32_t color_ = 0;
     float hgt_[kCols] = {};
+    float surface_y_[kDrawCols] = {};  // screen y of each drawn column's top
     float vel_[kCols] = {};
     float tilt_ = 0.0f, ax_ = 0.0f, level_ = 0.0f;
 };

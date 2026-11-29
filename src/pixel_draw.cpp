@@ -436,11 +436,17 @@ void glow(Target& t, float cx, float cy, float r_full, float r_none, uint32_t rg
 void column(Target& t, int x1, int x2, int y_top, int y_bottom, uint32_t top, uint32_t bottom) {
     Rect box{x1, y_top, x2, y_bottom};
     if (!intersect(box, t.clip)) return;
+    // Each channel steps linearly from top to bottom in 16.16 fixed point.
     const uint16_t c0 = to565(top), c1 = to565(bottom);
     const int h = y_bottom - y_top;
-    for (int y = box.y1; y <= box.y2; y++) {
-        const int mix = h > 0 ? (y - y_top) * 255 / h : 0;
-        uint16_t c = mix565(c1, c0, mix);
+    const int32_t r0 = (c0 >> 11) << 16, g0 = ((c0 >> 5) & 0x3F) << 16, b0 = (c0 & 0x1F) << 16;
+    const int32_t dr = h > 0 ? (((c1 >> 11) << 16) - r0) / h : 0;
+    const int32_t dg = h > 0 ? ((((c1 >> 5) & 0x3F) << 16) - g0) / h : 0;
+    const int32_t db = h > 0 ? (((c1 & 0x1F) << 16) - b0) / h : 0;
+    const int k = box.y1 - y_top;
+    int32_t r = r0 + dr * k + 0x8000, g = g0 + dg * k + 0x8000, b = b0 + db * k + 0x8000;
+    for (int y = box.y1; y <= box.y2; y++, r += dr, g += dg, b += db) {
+        uint16_t c = static_cast<uint16_t>(((r >> 16) << 11) | ((g >> 16) << 5) | (b >> 16));
         if (t.swapped) c = bswap(c);
         Pixel* row = row_of(t, y);
         for (int x = box.x1; x <= box.x2; x++) row[x] = c;
