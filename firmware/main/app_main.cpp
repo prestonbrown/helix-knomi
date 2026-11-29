@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 
+#include "boot_guard.h"
 #include "display.h"
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
@@ -103,6 +104,7 @@ extern "C" void app_main() {
     const esp_partition_t* run = esp_ota_get_running_partition();
     ESP_LOGI(kTag, "helix-knomi starting from %s", run ? run->label : "?");
     init_nvs();
+    hw::boot_guard_early();
 
     Settings applied = hw::settings_load();
     ESP_LOGI(kTag, "settings: %s", to_json(applied).c_str());
@@ -151,11 +153,19 @@ extern "C" void app_main() {
 
     const int64_t start = esp_timer_get_time();
     int64_t last = start, last_log = start, last_settings = start;
+    bool confirmed = false;
     for (;;) {
         const int64_t now_us = esp_timer_get_time();
         const float t = (now_us - start) / 1e6f;
         const float dt = (now_us - last) / 1e6f;
         last = now_us;
+
+        // Sixty seconds of drawing frames is a healthy image; confirm it so the A/B guard
+        // stops counting crashes against it.
+        if (!confirmed && t > 60.0f) {
+            hw::boot_guard_confirm();
+            confirmed = true;
+        }
 
         if (now_us - last_settings > 1000000) {
             last_settings = now_us;

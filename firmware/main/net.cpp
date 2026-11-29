@@ -6,6 +6,7 @@
 #include <mutex>
 
 #include "captive_dns.h"
+#include "boot_guard.h"
 #include "display.h"
 #include "esp_app_desc.h"
 #include "esp_event.h"
@@ -136,9 +137,10 @@ esp_err_t get_status(httpd_req_t* r) {
         net = g_status;
     }
     snprintf(body, sizeof body,
-             "firmware   %s %s\nbuilt      %s %s\npartition  %s\nnetwork    %s\nuptime     %llds\n"
+             "firmware   %s %s\nbuilt      %s %s\npartition  %s (%s)\nnetwork    %s\nuptime     %llds\n"
              "fps        %.1f\nheap       %u internal, %u psram\n",
-             app->project_name, app->version, app->date, app->time, run ? run->label : "?", net.c_str(),
+             app->project_name, app->version, app->date, app->time, run ? run->label : "?", boot_guard_state(),
+             net.c_str(),
              esp_timer_get_time() / 1000000, display_fps(),
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
@@ -180,6 +182,7 @@ esp_err_t post_update(httpd_req_t* r) {
     }
     if (esp_ota_end(ota) != ESP_OK)
         return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "image failed verification");
+    boot_guard_arm();
     if (esp_ota_set_boot_partition(target) != ESP_OK)
         return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "could not select the new image");
     httpd_resp_sendstr(r, "Installed. Restarting.");
