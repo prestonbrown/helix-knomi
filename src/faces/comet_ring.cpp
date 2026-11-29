@@ -2,13 +2,14 @@
 //
 // Comet ring: a thick progress ring whose bright head sheds sparks. The center stays calm
 // for the readout. Heating turns the ring into a flickering ember arc, Needs you pulses
-// the whole ring, Done fires bursts of particles, Idle shows drifting fireflies.
+// the whole ring, Done fires bursts of particles, Idle shows the screensaver.
 #include <cmath>
 #include <cstdlib>
 
 #include "../face.h"
 #include "../effects.h"
 #include "../readout.h"
+#include "../screensaver.h"
 
 namespace knomi {
 
@@ -60,7 +61,8 @@ public:
         lv_obj_set_size(tint_, kSize, kSize);
         lv_obj_set_style_bg_opa(tint_, LV_OPA_TRANSP, 0);
 
-        fireflies_.build(screen);
+        saver_ = make_screensaver(saver_name_, saver_rotate_s_);
+        saver_->build(screen);
 
         track_ = make_arc(screen, kRingRadius, kRingWidth);
         set_arc_span(track_, 0, 360);
@@ -89,7 +91,7 @@ public:
         update_ring(m, color, dt);
         update_sparks(dt);
         fireworks_.tick(m, dt);
-        fireflies_.tick(m, dt);
+        saver_->tick(m, dt);
 
         if (m.snap.has_filament_color && m.state != FaceState::Error && m.state != FaceState::Idle &&
             m.state != FaceState::Offline) {
@@ -98,7 +100,7 @@ public:
         } else {
             lv_obj_set_hidden(rim_, true);
         }
-        readout_.update(m);
+        readout_.update(m, saver_->shows_clock());
     }
 
 private:
@@ -233,7 +235,7 @@ private:
     Readout readout_;
     Particle sparks_[kSparks];
     fx::Fireworks fireworks_;
-    fx::Fireflies fireflies_;
+    std::unique_ptr<Screensaver> saver_;
     int next_spark_ = 0;
     float spark_debt_ = 0.0f;
     float shown_ = 0.0f, head_x_ = 0.0f, head_y_ = 0.0f;

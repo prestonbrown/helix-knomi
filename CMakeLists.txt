@@ -40,6 +40,11 @@ target_link_libraries(lvgl PUBLIC m)
 add_library(knomi_ui STATIC
     src/readout.cpp
     src/effects.cpp
+    src/screensaver.cpp
+    src/savers/fireflies.cpp
+    src/savers/starfield.cpp
+    src/savers/analog.cpp
+    src/savers/orbits.cpp
     src/faces/comet_ring.cpp
     src/faces/slosh.cpp
     src/fonts/font_big_84.c

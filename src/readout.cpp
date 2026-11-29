@@ -101,7 +101,7 @@ void Readout::show_glyph(int which, uint32_t color, lv_opa_t opa) {
     if (which == 3) { bar(pause_a_); bar(pause_b_); }
 }
 
-void Readout::update(const FaceModel& m) {
+void Readout::update(const FaceModel& m, bool show_clock) {
     const PrinterSnapshot& s = m.snap;
     const uint32_t text = m.palette.text;
     char big[16] = "", top[48] = "", sub1[64] = "", sub2[64] = "";
@@ -154,7 +154,7 @@ void Readout::update(const FaceModel& m) {
             break;
         }
         case FaceState::Idle:
-            snprintf(big, sizeof big, "%s", m.clock_text.c_str());
+            if (show_clock) snprintf(big, sizeof big, "%s", m.clock_text.c_str());
             snprintf(sub1, sizeof sub1, "%s", s.printer_name.c_str());
             break;
         case FaceState::Offline:

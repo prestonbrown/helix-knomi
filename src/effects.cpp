@@ -6,10 +6,6 @@
 
 namespace knomi::fx {
 
-namespace {
-constexpr int kCenter = 120;
-}
-
 float frand() { return static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX); }
 
 lv_obj_t* make_dot(lv_obj_t* parent, int size) {
@@ -62,44 +58,6 @@ void Fireworks::tick(const FaceModel& m, float dt) {
         }
         lv_obj_set_pos(p.obj, static_cast<int>(p.x) - 2, static_cast<int>(p.y) - 2);
         lv_obj_set_style_bg_opa(p.obj, static_cast<lv_opa_t>(255.0f * p.life), 0);
-    }
-}
-
-void Fireflies::build(lv_obj_t* parent) {
-    for (auto& f : p_) {
-        f.obj = make_dot(parent, 6);
-        lv_obj_set_style_bg_color(f.obj, lv_color_hex(0xDCFF8C), 0);
-        lv_obj_set_style_shadow_width(f.obj, 12, 0);
-        lv_obj_set_style_shadow_color(f.obj, lv_color_hex(0xB8FF5A), 0);
-    }
-}
-
-void Fireflies::tick(const FaceModel& m, float dt) {
-    const bool on = m.state == FaceState::Idle;
-    if (on && !seeded_) {
-        for (auto& f : p_) {
-            f.a = frand() * 2.0f * kPi;
-            f.r = 15.0f + frand() * 85.0f;
-            f.speed = 0.15f + frand() * 0.35f;
-            f.phase = frand() * 2.0f * kPi;
-        }
-        seeded_ = true;
-    }
-    for (auto& f : p_) {
-        if (!on) {
-            lv_obj_set_hidden(f.obj, true);
-            continue;
-        }
-        f.a += f.speed * dt * 0.5f;
-        f.r += std::sin(m.now_s * f.speed + f.phase) * dt * 5.0f;
-        f.r = std::fmax(10.0f, std::fmin(100.0f, f.r));
-        const float x = kCenter + std::cos(f.a) * f.r;
-        const float y = kCenter + std::sin(f.a * 1.3f) * f.r * 0.8f;
-        const float glow = 0.35f + 0.65f * std::fmax(0.0f, std::sin(m.now_s * 1.6f + f.phase));
-        lv_obj_set_hidden(f.obj, false);
-        lv_obj_set_pos(f.obj, static_cast<int>(x) - 3, static_cast<int>(y) - 3);
-        lv_obj_set_style_bg_opa(f.obj, static_cast<lv_opa_t>(255.0f * glow), 0);
-        lv_obj_set_style_shadow_opa(f.obj, static_cast<lv_opa_t>(160.0f * glow), 0);
     }
 }
 
