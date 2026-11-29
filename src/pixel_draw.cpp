@@ -5,6 +5,7 @@
 #include <climits>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 namespace knomi::px {
 
@@ -69,7 +70,7 @@ struct XRange {
     bool empty() const { return lo > hi; }
 };
 
-inline int clamp_to_int(float v) { return static_cast<int>(std::fmax(-1e6f, std::fmin(1e6f, v))); }
+inline int clamp_to_int(float v) { return static_cast<int>(v < -1e6f ? -1e6f : (v > 1e6f ? 1e6f : v)); }
 
 // The pixels of a row whose center offset px from the circle's center (at screen x cx)
 // satisfies k * px <= c (`at_most`) or k * px >= c.
@@ -114,6 +115,20 @@ struct Ink {
             const uint32_t res = ((((fg_wide - bg) * mix) >> 5) + bg) & 0x07E0F81Fu;
             const uint16_t v = static_cast<uint16_t>((res >> 16) | res);
             *p = swapped ? bswap(v) : v;
+        }
+    }
+    // put() over row[x0..x1] at one alpha.
+    void run(Pixel* row, int x0, int x1, int alpha) const {
+        if (alpha >= 255) {
+            for (int x = x0; x <= x1; x++) row[x] = stored;
+        } else if (alpha > 0) {
+            const uint32_t mix = static_cast<uint32_t>(alpha + 4) >> 3;
+            for (int x = x0; x <= x1; x++) {
+                const uint32_t bg = spread(swapped ? bswap(row[x]) : row[x]);
+                const uint32_t res = ((((fg_wide - bg) * mix) >> 5) + bg) & 0x07E0F81Fu;
+                const uint16_t v = static_cast<uint16_t>((res >> 16) | res);
+                row[x] = swapped ? bswap(v) : v;
+            }
         }
     }
 };
@@ -187,102 +202,198 @@ Rect arc_bounds(const Arc& a) {
             static_cast<int>(std::ceil(x2 + pad)), static_cast<int>(std::ceil(y2 + pad))};
 }
 
+namespace {
+
+inline int ifloor(float v) {
+    const int i = static_cast<int>(v);
+    return i - (v < static_cast<float>(i) ? 1 : 0);
+}
+inline int iceil(float v) {
+    const int i = static_cast<int>(v);
+    return i + (v > static_cast<float>(i) ? 1 : 0);
+}
+
+// The radial shape of a full ring, row by row: fully covered runs and the anti-aliased
+// pixels between them with their coverage. Rings repeat every frame with the same
+// geometry, so this is built once per geometry and only the angle tests run per frame.
+struct RingTable {
+    struct Segment {
+        int16_t x0, x1;    // inclusive
+        int16_t cov_off;   // index of x0's coverage in `cov`; -1 for a solid run
+    };
+    float cx = 0, cy = 0, r = 0, half_w = 0;
+    int y0 = 0;  // first row
+    std::vector<uint16_t> row_first;  // per row: first segment; one extra entry at the end
+    std::vector<Segment> segs;
+    std::vector<uint8_t> cov;
+
+    bool matches(const Arc& a) const { return cx == a.cx && cy == a.cy && r == a.r && half_w == a.half_w; }
+
+    void build(const Arc& a) {
+        cx = a.cx;
+        cy = a.cy;
+        r = a.r;
+        half_w = a.half_w;
+        row_first.clear();
+        segs.clear();
+        cov.clear();
+        const float hw = a.half_w;
+        const float ro = a.r + hw, ri = std::max(0.0f, a.r - hw);
+        const float ro_aa2 = (ro + 0.5f) * (ro + 0.5f);
+        // Pixels whose centers fall in [ri + 0.5, ro - 0.5] are fully inside the band.
+        const float solid_in2 = (ri + 0.5f) * (ri + 0.5f), solid_out2 = (ro - 0.5f) * (ro - 0.5f);
+        y0 = ifloor(a.cy - ro - 1.0f);
+        const int y1 = iceil(a.cy + ro + 1.0f);
+        for (int y = y0; y <= y1; y++) {
+            row_first.push_back(static_cast<uint16_t>(segs.size()));
+            const float py = y + 0.5f - a.cy, py2 = py * py;
+            if (py2 > ro_aa2) continue;
+            const float xo = fsqrt(ro_aa2 - py2);
+            const int xa = ifloor(a.cx - xo), xb = ifloor(a.cx + xo);
+            bool in_solid = false, open = false;
+            for (int x = xa; x <= xb; x++) {
+                const float px = x + 0.5f - a.cx, d2 = px * px + py2;
+                float c;
+                bool solid = false;
+                if (d2 >= solid_in2 && d2 <= solid_out2) {
+                    solid = true;
+                    c = 1.0f;
+                } else {
+                    c = clamp01(hw + 0.5f - std::fabs(fsqrt(d2) - a.r));
+                }
+                const int alpha = static_cast<int>(c * 255.0f + 0.5f);
+                if (alpha <= 0) {
+                    open = false;
+                    continue;
+                }
+                if (open && solid == in_solid && segs.back().x1 == x - 1) {
+                    segs.back().x1 = static_cast<int16_t>(x);
+                } else {
+                    segs.push_back({static_cast<int16_t>(x), static_cast<int16_t>(x),
+                                    static_cast<int16_t>(solid ? -1 : static_cast<int>(cov.size()))});
+                    open = true;
+                    in_solid = solid;
+                }
+                if (!solid) cov.push_back(static_cast<uint8_t>(alpha));
+            }
+        }
+        row_first.push_back(static_cast<uint16_t>(segs.size()));
+    }
+};
+
+// Rings recently drawn; a face uses only a few geometries.
+RingTable& ring_table(const Arc& a) {
+    static RingTable tables[4];
+    static int next = 0;
+    for (RingTable& t : tables)
+        if (!t.row_first.empty() && t.matches(a)) return t;
+    RingTable& t = tables[next];
+    next = (next + 1) % 4;
+    t.build(a);
+    return t;
+}
+
+}  // namespace
+
 void arc(Target& t, const Arc& a, uint32_t rgb, int opa) {
     if (opa <= 0 || a.end_deg <= a.start_deg) return;
     Rect box = arc_bounds(a);
     if (!intersect(box, t.clip)) return;
+    const RingTable& table = ring_table(a);
 
     const float hw = a.half_w;
-    const float ro = a.r + hw, ri = std::max(0.0f, a.r - hw);
-    const float ro_aa2 = (ro + 0.5f) * (ro + 0.5f);
-    const float ri_aa = std::max(0.0f, ri - 0.5f), ri_aa2 = ri_aa * ri_aa;
-    // Pixels whose centers fall in [ri + 0.5, ro - 0.5] are fully inside the band.
-    const float solid_in2 = (ri + 0.5f) * (ri + 0.5f), solid_out2 = (ro - 0.5f) * (ro - 0.5f);
-
     const float span_deg = a.end_deg - a.start_deg;
     const bool full = span_deg >= 360.0f;
     const bool wide = span_deg > 180.0f;
-    float ux, uy, vx, vy;
-    dir(a.start_deg, &ux, &uy);
-    dir(a.end_deg, &vx, &vy);
+    float ux = 0, uy = 0, vx = 0, vy = 0;
+    if (!full) {
+        dir(a.start_deg, &ux, &uy);
+        dir(a.end_deg, &vx, &vy);
+    }
     const float e0x = ux * a.r, e0y = uy * a.r, e1x = vx * a.r, e1y = vy * a.r;
     const float cap_out2 = (hw + 0.5f) * (hw + 0.5f);
     const float cap_in2 = hw > 0.5f ? (hw - 0.5f) * (hw - 0.5f) : 0.0f;
+    const float reach = hw + 1.0f;
 
     const Ink ink(t, rgb);
+    const int rows = static_cast<int>(table.row_first.size()) - 1;
     for (int y = box.y1; y <= box.y2; y++) {
-        const float py = y + 0.5f - a.cy, py2 = py * py;
-        if (py2 > ro_aa2) continue;
-        const float xo = fsqrt(ro_aa2 - py2);
-        const int xa = std::max(box.x1, static_cast<int>(std::floor(a.cx - xo)));
-        const int xb = std::min(box.x2, static_cast<int>(std::floor(a.cx + xo)));
-        // The hole: pixels whose centers sit inside the inner anti-aliased edge.
-        int hole_a = INT_MAX, hole_b = INT_MIN;
-        if (py2 < ri_aa2) {
-            const float xi = fsqrt(ri_aa2 - py2);
-            hole_a = static_cast<int>(std::ceil(a.cx - xi - 0.5f));
-            hole_b = static_cast<int>(std::floor(a.cx + xi - 0.5f));
-        }
-        // Fully covered runs left and right of the hole.
-        int sl1 = INT_MAX, sr1 = INT_MIN, sl2 = INT_MAX, sr2 = INT_MIN;
-        if (py2 <= solid_out2) {
-            const float so = fsqrt(solid_out2 - py2);
-            const float si = py2 < solid_in2 ? fsqrt(solid_in2 - py2) : 0.0f;
-            sl1 = static_cast<int>(std::ceil(a.cx - so - 0.5f));
-            sr1 = static_cast<int>(std::floor(a.cx - si - 0.5f));
-            sl2 = static_cast<int>(std::ceil(a.cx + si - 0.5f));
-            sr2 = static_cast<int>(std::floor(a.cx + so - 0.5f));
-        }
+        const int ri = y - table.y0;
+        if (ri < 0 || ri >= rows) continue;
+        const int s0 = table.row_first[ri], s1 = table.row_first[ri + 1];
+        if (s0 == s1) continue;
+        const float py = y + 0.5f - a.cy;
 
-        // The pixels inside the angle span, from cross(start, p) >= 0 and cross(p, end) >= 0:
-        // both for a span up to 180 degrees, either for a wider one.
+        // The columns inside the angle span, from cross(start, p) >= 0 and
+        // cross(p, end) >= 0: both for a span up to 180 degrees, either for a wider one.
         XRange in_a, out_a;  // narrow: inside is in_a; wide: inside is everything but out_a
-        bool angle_all = full;
+        XRange cap0{1, 0}, cap1{1, 0};  // columns a round cap can reach on this row
         if (!full) {
-            const XRange u = half_line(uy, ux * py, true, a.cx);   // ux*py - uy*px >= 0
-            const XRange v = half_line(vy, py * vx, false, a.cx);  // px*vy - py*vx >= 0
+            const XRange u = half_line(uy, ux * py, true, a.cx);
+            const XRange v = half_line(vy, py * vx, false, a.cx);
             if (!wide) {
                 in_a = {std::max(u.lo, v.lo), std::min(u.hi, v.hi)};
             } else {
-                // Outside the span: both tests fail.
                 const XRange nu = complement(u), nv = complement(v);
                 out_a = {std::max(nu.lo, nv.lo), std::min(nu.hi, nv.hi)};
             }
-        }
-        // Columns where a round cap can reach on this row.
-        XRange cap0{1, 0}, cap1{1, 0};
-        if (!full) {
-            const float reach = hw + 1.0f;
-            if (std::fabs(py - e0y) <= reach) cap0 = {clamp_to_int(std::floor(a.cx + e0x - reach)), clamp_to_int(std::ceil(a.cx + e0x + reach))};
-            if (std::fabs(py - e1y) <= reach) cap1 = {clamp_to_int(std::floor(a.cx + e1x - reach)), clamp_to_int(std::ceil(a.cx + e1x + reach))};
+            if (std::fabs(py - e0y) <= reach) cap0 = {ifloor(a.cx + e0x - reach), iceil(a.cx + e0x + reach)};
+            if (std::fabs(py - e1y) <= reach) cap1 = {ifloor(a.cx + e1x - reach), iceil(a.cx + e1x + reach)};
         }
 
         Pixel* row = row_of(t, y);
-        // Two runs, left and right of the hole (one when the row misses the hole).
-        const int runs[2][2] = {{xa, std::min(xb, hole_a == INT_MAX ? xb : hole_a - 1)},
-                                {std::max(xa, hole_b + 1), hole_a == INT_MAX ? xa - 1 : xb}};
-        for (const auto& run : runs) {
-            for (int x = run[0]; x <= run[1]; x++) {
-                const bool in_angle = angle_all || (wide ? (x < out_a.lo || x > out_a.hi) : (x >= in_a.lo && x <= in_a.hi));
-                const bool solid = (x >= sl1 && x <= sr1) || (x >= sl2 && x <= sr2);
-                if (in_angle && solid) {
-                    ink.put(row + x, opa);
-                    continue;
-                }
-                const float px = x + 0.5f - a.cx;
-                float cov;
-                if (in_angle) {
-                    cov = clamp01(hw + 0.5f - std::fabs(fsqrt(px * px + py2) - a.r));
-                } else {
-                    // Outside the span only the round caps can reach.
-                    if (!(x >= cap0.lo && x <= cap0.hi) && !(x >= cap1.lo && x <= cap1.hi)) continue;
+        // Paints [x0, x1] of segment sg, all of it inside the angle span.
+        auto paint = [&](const RingTable::Segment& sg, int x0, int x1) {
+            if (x0 > x1) return;
+            if (sg.cov_off < 0) {
+                ink.run(row, x0, x1, opa);
+                return;
+            }
+            const uint8_t* c = &table.cov[sg.cov_off - sg.x0];
+            for (int x = x0; x <= x1; x++) ink.put(row + x, div255(c[x] * opa));
+        };
+        // Pixels of [x0, x1] outside the span that a round cap reaches.
+        auto caps = [&](int x0, int x1) {
+            const XRange* both[2] = {&cap0, &cap1};
+            for (int k = 0; k < 2; k++) {
+                const int c0 = std::max(x0, both[k]->lo), c1 = std::min(x1, both[k]->hi);
+                for (int x = c0; x <= c1; x++) {
+                    // The second cap's columns may overlap the first's; skip those.
+                    if (k == 1 && x >= cap0.lo && x <= cap0.hi) continue;
+                    const float px = x + 0.5f - a.cx;
                     const float d0 = (px - e0x) * (px - e0x) + (py - e0y) * (py - e0y);
                     const float d1 = (px - e1x) * (px - e1x) + (py - e1y) * (py - e1y);
                     const float dc = std::min(d0, d1);
                     if (dc >= cap_out2) continue;
-                    cov = dc <= cap_in2 ? 1.0f : clamp01(hw + 0.5f - fsqrt(dc));
+                    const float cov = dc <= cap_in2 ? 1.0f : clamp01(hw + 0.5f - fsqrt(dc));
+                    ink.put(row + x, static_cast<int>(cov * opa + 0.5f));
                 }
-                ink.put(row + x, static_cast<int>(cov * opa + 0.5f));
+            }
+        };
+        for (int si = s0; si < s1; si++) {
+            const RingTable::Segment& sg = table.segs[si];
+            const int x0 = std::max<int>(sg.x0, box.x1), x1 = std::min<int>(sg.x1, box.x2);
+            if (x0 > x1) continue;
+            if (full) {
+                paint(sg, x0, x1);
+            } else if (!wide) {
+                const int i0 = std::max(x0, in_a.lo), i1 = std::min(x1, in_a.hi);
+                paint(sg, i0, i1);
+                if (i0 > i1) {
+                    caps(x0, x1);
+                } else {
+                    caps(x0, i0 - 1);
+                    caps(i1 + 1, x1);
+                }
+            } else {
+                const int o0 = std::max(x0, out_a.lo), o1 = std::min(x1, out_a.hi);
+                if (o0 > o1) {
+                    paint(sg, x0, x1);
+                } else {
+                    paint(sg, x0, o0 - 1);
+                    paint(sg, o1 + 1, x1);
+                    caps(o0, o1);
+                }
             }
         }
     }
