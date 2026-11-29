@@ -73,7 +73,7 @@ function pick(i){const p=window.found[i];$('host').value=p.host;$('port').value=
 )HTML";
 
 const char kSettingsBody[] = R"HTML(<h1>helix-knomi settings</h1>
-<p><a href=/>Status and firmware update</a> &middot; <a href=/setup>WiFi setup</a></p>
+<p><a href=/?status>Status and firmware update</a> &middot; <a href=/setup>WiFi setup</a></p>
 <h2>Printer</h2><div id=dmsg class=msg></div><div id=list></div>
 <button class=alt onclick=discover()>Search for printers</button>
 <div class=row><div><label for=host>Moonraker host</label><input id=host autocapitalize=off></div>
@@ -139,7 +139,7 @@ const char kSetupBody[] = R"HTML(<h1>helix-knomi setup</h1>
 <div class=row><div><label for=host>Moonraker host</label><input id=host autocapitalize=off></div>
 <div class=port><label for=port>Port</label><input id=port type=number value=7125></div></div>
 <button onclick=finish()>Save and finish</button><div id=fmsg class=msg></div></div>
-<p><a href=/settings>All settings</a> &middot; <a href=/>Firmware update</a></p>
+<p><a href=/settings>All settings</a> &middot; <a href=/?status>Firmware update</a></p>
 <script>
 function scan(){say('wmsg','Scanning...');api('/api/wifi/scan').then(a=>{
 say('wmsg',a.length?'Tap your network:':'No networks found.');

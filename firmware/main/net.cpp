@@ -15,6 +15,7 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "dhcpserver/dhcpserver.h"
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
@@ -119,6 +120,24 @@ void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
     }
 }
 
+// Tells joining phones where setup is, two ways: DHCP option 114 (RFC 8910), which Android
+// 11+ and iOS 14+ read to open the page directly, and this unit as the DNS server, so the
+// older "does example.com load" checks land on the redirect to /setup.
+void announce_portal() {
+    esp_netif_t* nif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+    if (!nif) return;
+    static char uri[] = "http://192.168.4.1/setup";
+    esp_netif_dhcps_stop(nif);
+    esp_netif_dhcps_option(nif, ESP_NETIF_OP_SET, ESP_NETIF_CAPTIVEPORTAL_URI, uri, sizeof uri - 1);
+    dhcps_offer_t offer = OFFER_DNS;
+    esp_netif_dhcps_option(nif, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof offer);
+    esp_netif_dns_info_t dns = {};
+    dns.ip.type = ESP_IPADDR_TYPE_V4;
+    dns.ip.u_addr.ip4.addr = ESP_IP4TOADDR(192, 168, 4, 1);
+    esp_netif_set_dns_info(nif, ESP_NETIF_DNS_MAIN, &dns);
+    if (esp_netif_dhcps_start(nif) != ESP_OK) ESP_LOGW(kTag, "DHCP server restart failed");
+}
+
 void start_ap() {
     g_ap_mode = true;
     wifi_config_t ap = {};
@@ -129,6 +148,7 @@ void start_ap() {
     ap.ap.authmode = WIFI_AUTH_OPEN;
     esp_wifi_set_mode(WIFI_MODE_APSTA);
     esp_wifi_set_config(WIFI_IF_AP, &ap);
+    announce_portal();
     set_status("AP " + g_ap_name + " (192.168.4.1)");
     if (!g_safe_mode) captive_dns_start();
     schedule_station_retry();
@@ -147,23 +167,49 @@ bool load_our_creds(wifi_config_t* sta) {
 
 // ---- HTTP ----
 
-const char kPage[] = R"HTML(<!doctype html><meta name=viewport content="width=device-width">
-<title>helix-knomi</title><style>body{font:16px system-ui;margin:2em;max-width:34em}
-input,button{font:inherit;margin:.3em 0}pre{background:#eee;padding:.6em}</style>
-<h1>helix-knomi</h1><pre id=s>loading</pre>
-<h2>Firmware</h2><input type=file id=f accept=.bin><button onclick=up()>Install</button><p id=p></p>
-<p><a href=/settings>Settings</a> &middot; <a href=/setup>WiFi and printer setup</a> &middot;
-<button onclick="fetch('/api/restart',{method:'POST'}).then(()=>p.textContent='Restarting.')">Restart</button></p>
-<h2>WiFi</h2><form method=post action=/wifi><input name=ssid placeholder=SSID><br>
-<input name=pass type=password placeholder=Password><br><button>Save and restart</button></form>
+// Self-contained (no shared CSS or scripts): safe mode serves this page and nothing else.
+const char kPage[] = R"HTML(<!doctype html><html><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><title>helix-knomi</title><style>
+body{font:16px system-ui,sans-serif;margin:0;padding:1em;max-width:30em;background:#101418;color:#e8eef2}
+h1{font-size:1.3em;margin:.2em 0 .5em}h2{font-size:1.05em;margin:1.4em 0 .4em;color:#7fd8c0}a{color:#7fd8c0}
+.nav{display:flex;gap:1.2em;margin-bottom:.8em}
+.card{background:#161d22;border:1px solid #26323a;border-radius:10px;padding:.9em 1em;margin:.6em 0}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:.35em 1em}.kv b{color:#9fb0ba;font-weight:500}
+input,button{font:inherit;box-sizing:border-box;width:100%;padding:.6em;border-radius:6px;
+border:1px solid #394650;background:#1b232a;color:inherit;margin:.3em 0}
+button{background:#1fbf8f;color:#04110c;border:0;font-weight:600}button.alt{background:#2b3842;color:inherit}
+.msg{color:#9fb0ba;min-height:1.3em;margin:.3em 0}details{margin:1em 0}summary{cursor:pointer;color:#9fb0ba}
+pre{white-space:pre-wrap;font-size:.72em;background:#0b0f12;padding:.6em;border-radius:6px;overflow:auto}
+</style></head><body>
+<h1>helix-knomi</h1>
+<div class=nav><a href=/settings>Settings</a><a href=/setup>WiFi and printer setup</a></div>
+<div class=card><div class=kv id=kv>Loading...</div></div>
+<h2>Firmware</h2><div class=card>
+<input type=file id=f accept=.bin><button onclick=up()>Install this file</button><div id=p class=msg></div>
+<button class=alt onclick="fetch('/api/restart',{method:'POST'}).then(()=>p.textContent='Restarting.')">Restart</button></div>
+<details><summary>Change WiFi</summary><div class=card><form method=post action=/wifi>
+<input name=ssid placeholder="Network name" autocapitalize=off><input name=pass type=password placeholder=Password>
+<button>Save and restart</button></form></div></details>
+<details><summary>Diagnostics</summary><pre id=s></pre></details>
 <script>
-fetch('/status').then(r=>r.text()).then(t=>s.textContent=t);
+const names={firmware:'Firmware',partition:'Slot',network:'Network',uptime:'Running for'};
+function dur(t){t=parseInt(t);const h=Math.floor(t/3600),m=Math.floor(t%3600/60);return h?h+'h '+m+'m':m+'m '+t%60+'s'}
+fetch('/status').then(r=>r.text()).then(t=>{s.textContent=t;let h='';
+for(const l of t.split('\n')){const m=l.match(/^(\w+)\s+(.*)$/);if(!m||!names[m[1]])continue;
+const v=m[1]=='uptime'?dur(m[2]):m[2].replace(/&/g,'&amp;').replace(/</g,'&lt;');
+h+='<b>'+names[m[1]]+'</b><span>'+v+'</span>'}kv.innerHTML=h||'No status'});
 function up(){const x=f.files[0];if(!x)return;p.textContent='Uploading '+x.size+' bytes...';
 fetch('/update',{method:'POST',body:x}).then(r=>r.text()).then(t=>p.textContent=t)
 .catch(e=>p.textContent='Failed: '+e)}
-</script>)HTML";
+</script></body></html>)HTML";
 
 esp_err_t get_root(httpd_req_t* r) {
+    // During setup the front door is the setup page. "/?status" still reaches this one.
+    if (g_ap_mode && !g_safe_mode && httpd_req_get_url_query_len(r) == 0) {
+        httpd_resp_set_status(r, "302 Found");
+        httpd_resp_set_hdr(r, "Location", "/setup");
+        return httpd_resp_send(r, "", 0);
+    }
     httpd_resp_set_type(r, "text/html");
     const esp_err_t e = httpd_resp_send(r, kPage, HTTPD_RESP_USE_STRLEN);
     if (e == ESP_OK) boot_guard_note_page_served();
