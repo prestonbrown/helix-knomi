@@ -43,6 +43,7 @@ jobs:
       - name: Unit tests
         shell: bash
         run: |
+          . "$IDF_PATH/export.sh"
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DKNOMI_SIM_SDL=OFF
           make -C build knomi-tests
           ./build/knomi-tests
