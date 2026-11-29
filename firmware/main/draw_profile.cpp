@@ -11,8 +11,8 @@ namespace knomi::hw {
 
 namespace {
 
-constexpr int kBuckets = 16;
-constexpr int kSlots = 192;  // child index; the root itself is the last slot
+constexpr int kBuckets = 8;  // one per FaceState
+constexpr int kSlots = 48;  // child index; the root itself is the last slot
 
 struct Slot {
     uint64_t us = 0;
