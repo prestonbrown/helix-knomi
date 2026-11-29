@@ -4,6 +4,7 @@
 #include <sstream>
 
 #include "check.h"
+#include "moonraker/latest_slot.h"
 #include "moonraker/protocol.h"
 
 using namespace knomi;
@@ -342,4 +343,16 @@ TEST("hex colors parse strictly") {
     CHECK(!parse_hex_color("#0a1b2g", v));
     CHECK(!parse_hex_color(nullptr, v));
     CHECK(v == 7);
+}
+
+TEST("a latest-value slot hands over the newest value once") {
+    LatestSlot<int> slot;
+    int v = 0;
+    CHECK(!slot.take(v));
+    slot.set(1);
+    slot.set(2);
+    CHECK(slot.take(v) && v == 2);
+    CHECK(!slot.take(v));
+    slot.set(3);
+    CHECK(slot.take(v) && v == 3);
 }

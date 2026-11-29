@@ -14,6 +14,8 @@
 #include "face_state.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "moonraker/latest_slot.h"
+#include "moonraker_ws.h"
 #include "net.h"
 #include "nvs_flash.h"
 #include "scenario.h"
@@ -83,6 +85,17 @@ extern "C" void app_main() {
     cfg.done_hold_s = 5.0f;
     FaceStateMachine machine(cfg);
 
+#ifdef KNOMI_MOONRAKER_HOST
+    // Live data instead of the tour. The callbacks run on the websocket task, so they only
+    // drop the value into a slot; this loop takes it.
+    static LatestSlot<PrinterSnapshot> live;
+    static hw::MoonrakerWs mr(
+        KNOMI_MOONRAKER_HOST, 7125, [](const PrinterSnapshot& s) { live.set(s); },
+        [](const std::optional<Palette>&) {});
+    mr.start();
+    PrinterSnapshot latest;
+#endif
+
     const int64_t start = esp_timer_get_time();
     int64_t last = start, last_log = start;
     for (;;) {
@@ -93,7 +106,12 @@ extern "C" void app_main() {
 
         FaceModel m;
         m.now_s = t;
+#ifdef KNOMI_MOONRAKER_HOST
+        live.take(latest);
+        m.snap = latest;
+#else
         m.snap = sim::tour(t);
+#endif
         m.state = machine.update(m.snap, t);
         m.state_age_s = t - machine.state_since_s();
         face->tick(m, dt);
