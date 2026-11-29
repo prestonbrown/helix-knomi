@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "json_guard.h"
 #include "moonraker/protocol.h"
 
 #include <cstdlib>
@@ -358,6 +359,7 @@ Changes Session::handle_notification(const std::string& method, const void* para
 }
 
 Changes Session::handle_message(const char* text, size_t len) {
+    if (!json_depth_ok(text, len)) return {};
     Json root(cJSON_ParseWithLength(text, len));
     if (!root || !cJSON_IsObject(root.get())) return {};
 

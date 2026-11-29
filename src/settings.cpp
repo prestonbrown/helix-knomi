@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "json_guard.h"
 #include "settings.h"
 
 #include <cstring>
@@ -120,7 +121,8 @@ std::string to_json(const Settings& s) {
 bool apply_json(Settings& s, const char* json, std::string* err) {
     std::string local;
     if (!err) err = &local;
-    std::unique_ptr<cJSON, JsonDeleter> root(cJSON_Parse(json ? json : ""));
+    std::unique_ptr<cJSON, JsonDeleter> root(
+        json && json_depth_ok(json, std::strlen(json)) ? cJSON_Parse(json) : nullptr);
     if (!root || !cJSON_IsObject(root.get())) {
         *err = "body is not a JSON object";
         return false;

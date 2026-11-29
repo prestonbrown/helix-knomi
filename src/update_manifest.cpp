@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <cstring>
+
+#include "json_guard.h"
 #include "update_manifest.h"
 
 #include <memory>
@@ -43,7 +46,8 @@ bool hex_digest_ok(std::string* s) {
 bool parse_manifest(const char* json, const char* asset_key, Manifest* out, std::string* err) {
     std::string local;
     if (!err) err = &local;
-    std::unique_ptr<cJSON, JsonDeleter> root(cJSON_Parse(json ? json : ""));
+    std::unique_ptr<cJSON, JsonDeleter> root(
+        json && json_depth_ok(json, std::strlen(json)) ? cJSON_Parse(json) : nullptr);
     if (!root || !cJSON_IsObject(root.get())) {
         *err = "manifest is not a JSON object";
         return false;

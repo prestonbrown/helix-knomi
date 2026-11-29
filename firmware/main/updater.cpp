@@ -259,7 +259,9 @@ void worker(void*) {
         }
         pending = 0;
         const int64_t wait_us = next_check - esp_timer_get_time();
-        const TickType_t ticks = wait_us <= 0 ? 0 : pdMS_TO_TICKS(wait_us / 1000);
+        // pdMS_TO_TICKS multiplies in 32 bits and wraps for hours; divide instead.
+        const TickType_t ticks =
+            wait_us <= 0 ? 0 : static_cast<TickType_t>(wait_us / 1000 / portTICK_PERIOD_MS);
         if (xTaskNotifyWait(0, UINT32_MAX, &pending, ticks) != pdTRUE) pending = kReqCheck;
     }
 }

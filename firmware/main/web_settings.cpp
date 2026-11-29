@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "json_guard.h"
 #include "web_settings.h"
 
 #include <algorithm>
@@ -386,7 +387,7 @@ esp_err_t get_api_wifi_scan(httpd_req_t* r) {
 esp_err_t post_api_wifi_join(httpd_req_t* r) {
     std::string body;
     if (!read_body(r, &body)) return send_error(r, "request body missing or too large");
-    Json j(cJSON_Parse(body.c_str()));
+    Json j(json_depth_ok(body.c_str(), body.size()) ? cJSON_Parse(body.c_str()) : nullptr);
     const cJSON* ssid = j ? cJSON_GetObjectItemCaseSensitive(j.get(), "ssid") : nullptr;
     const cJSON* pass = j ? cJSON_GetObjectItemCaseSensitive(j.get(), "pass") : nullptr;
     if (!cJSON_IsString(ssid) || !ssid->valuestring[0] || strlen(ssid->valuestring) > 32)

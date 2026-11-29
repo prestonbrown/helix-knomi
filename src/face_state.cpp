@@ -53,7 +53,7 @@ FaceState FaceStateMachine::classify(const PrinterSnapshot& s, float now_s) {
             // moved yet, so that stretch is Heating.
             return (s.progress < 0.01f && heating(s)) ? FaceState::Heating : FaceState::Printing;
         case JobState::Complete:
-            if (last_job_ != JobState::Complete && !done_hold_) {
+            if (last_job_ && *last_job_ != JobState::Complete && !done_hold_) {
                 done_hold_ = true;
                 done_since_ = now_s;
             }
@@ -74,7 +74,9 @@ FaceState FaceStateMachine::classify(const PrinterSnapshot& s, float now_s) {
 
 FaceState FaceStateMachine::update(const PrinterSnapshot& s, float now_s) {
     const FaceState next = classify(s, now_s);
-    last_job_ = s.job;
+    // A disconnect reports the job as Standby; recording it would make the still-Complete
+    // job look new on reconnect and replay Done.
+    if (next != FaceState::Offline) last_job_ = s.job;
     if (next != state_) {
         state_ = next;
         state_since_ = now_s;

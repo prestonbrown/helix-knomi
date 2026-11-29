@@ -5,6 +5,8 @@
 // on the device.
 #pragma once
 
+#include <optional>
+
 #include "printer_model.h"
 
 namespace knomi {
@@ -38,7 +40,9 @@ private:
     float state_since_ = 0.0f;
     bool done_hold_ = false;
     float done_since_ = 0.0f;
-    JobState last_job_ = JobState::Standby;
+    // The job state last seen while connected. Empty until the first connection, so a
+    // print that finished before boot does not celebrate again.
+    std::optional<JobState> last_job_;
 };
 
 }  // namespace knomi

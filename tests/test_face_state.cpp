@@ -91,6 +91,35 @@ TEST("Done survives Klipper going back to standby, and a new job ends it") {
     CHECK(m.update(printing(0.0f), 6) == FaceState::Printing);
 }
 
+TEST("a reconnect to a print finished long ago does not replay Done") {
+    FaceStateConfig cfg;
+    cfg.done_hold_s = 600.0f;
+    FaceStateMachine m(cfg);
+    m.update(printing(0.99f), 0);
+    m.update(complete(30.0f), 1);
+    CHECK(m.update(complete(30.0f), 700) == FaceState::Idle);
+    PrinterSnapshot lost = complete(30.0f);
+    lost.klippy = KlippyState::Disconnected;
+    lost.job = JobState::Standby;  // what the protocol reports while disconnected
+    CHECK(m.update(lost, 800) == FaceState::Offline);
+    CHECK(m.update(complete(30.0f), 801) == FaceState::Idle);
+}
+
+TEST("the first Complete seen after boot is not a new finish") {
+    FaceStateMachine m;
+    CHECK(m.update(complete(30.0f), 0) == FaceState::Idle);
+}
+
+TEST("a print that finished during an outage still celebrates") {
+    FaceStateMachine m;
+    m.update(printing(0.9f), 0);
+    PrinterSnapshot lost = printing(0.9f);
+    lost.klippy = KlippyState::Disconnected;
+    lost.job = JobState::Standby;
+    m.update(lost, 10);
+    CHECK(m.update(complete(55.0f), 20) == FaceState::Done);
+}
+
 TEST("idle preheat shows Heating, otherwise Idle") {
     FaceStateMachine m;
     PrinterSnapshot s = ready();

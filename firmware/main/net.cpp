@@ -47,6 +47,25 @@ void set_status(const std::string& s) {
 }
 
 void start_ap();
+void restart_soon();
+
+// The unit had WiFi credentials when it fell back to the setup access point, so it keeps
+// trying them: a router that boots slower than the KNOMI must not strand it in AP mode.
+constexpr int64_t kFallbackRetryUs = 45 * 1000 * 1000;
+bool g_had_creds = false;
+esp_timer_handle_t g_retry_timer = nullptr;
+
+void schedule_station_retry() {
+    if (!g_had_creds) return;
+    if (!g_retry_timer) {
+        esp_timer_create_args_t args = {};
+        args.callback = [](void*) { esp_wifi_connect(); };
+        args.name = "sta_retry";
+        if (esp_timer_create(&args, &g_retry_timer) != ESP_OK) return;
+    }
+    esp_timer_stop(g_retry_timer);
+    esp_timer_start_once(g_retry_timer, kFallbackRetryUs);
+}
 
 void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
@@ -56,6 +75,7 @@ void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
             std::lock_guard<std::mutex> l(g_mu);
             g_sta_ip.clear();
             if (g_join == "joining") g_join = "failed";
+            if (g_join == "idle") schedule_station_retry();
             return;
         }
         if (++g_sta_failures >= kStaAttempts) {
@@ -70,10 +90,18 @@ void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
         char ip[20];
         snprintf(ip, sizeof ip, IPSTR, IP2STR(&ev->ip_info.ip));
         g_sta_failures = 0;
+        bool setup_idle;
         {
             std::lock_guard<std::mutex> l(g_mu);
             g_sta_ip = ip;
             if (g_join == "joining") g_join = "ok";
+            setup_idle = g_join == "idle";
+        }
+        if (g_ap_mode && g_had_creds && setup_idle) {
+            // The network came back while the setup access point was up: restart into
+            // plain station mode rather than tearing the access point down by hand.
+            ESP_LOGI(kTag, "station rejoined; leaving the setup access point");
+            restart_soon();
         }
         set_status(ip);
         ESP_LOGI(kTag, "got ip %s", ip);
@@ -92,6 +120,7 @@ void start_ap() {
     esp_wifi_set_config(WIFI_IF_AP, &ap);
     set_status("AP " + g_ap_name + " (192.168.4.1)");
     captive_dns_start();
+    schedule_station_retry();
     ESP_LOGI(kTag, "access point %s up", g_ap_name.c_str());
 }
 
@@ -308,6 +337,7 @@ void net_start() {
     const bool ours = load_our_creds(&sta);
     if (!ours) esp_wifi_get_config(WIFI_IF_STA, &sta);
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    g_had_creds = sta.sta.ssid[0] != 0;
     if (sta.sta.ssid[0]) {
         ESP_LOGI(kTag, "joining '%s' (%s credentials)", reinterpret_cast<char*>(sta.sta.ssid), ours ? "our" : "stored");
         esp_wifi_set_config(WIFI_IF_STA, &sta);
