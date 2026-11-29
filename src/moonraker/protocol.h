@@ -22,6 +22,12 @@ struct Changes {
     bool palette = false;
 };
 
+// One request for the transport to send. `id` is what send_failed() takes back.
+struct Outgoing {
+    int id = 0;
+    std::string text;
+};
+
 bool operator==(const Palette& a, const Palette& b);
 bool operator==(const PrinterSnapshot& a, const PrinterSnapshot& b);
 
@@ -45,7 +51,11 @@ public:
     void request_theme();
 
     // Requests to send now, oldest first. Empties the queue.
-    std::vector<std::string> take_outgoing();
+    std::vector<Outgoing> take_outgoing();
+    // The transport could not send request `id`; no answer will come, so stop waiting.
+    void send_failed(int id);
+    // Requests sent and not yet answered.
+    size_t pending_count() const { return pending_.size(); }
 
     const PrinterSnapshot& snapshot() const { return snap_; }
     // Empty when HelixScreen has not published a theme (or never will).
@@ -55,15 +65,17 @@ public:
     void set_host(const std::string& host) { snap_.host = host; }
 
 private:
-    enum class Kind { Identify, ServerInfo, Subscribe, Metadata, Theme };
+    enum class Kind { Identify, ServerInfo, Subscribe, Metadata, Theme, PrinterInfo, UiName };
     struct Pending {
         Kind kind;
-        std::string arg;  // Metadata: the file the answer belongs to
+        std::string arg;  // Metadata: the file the answer belongs to; UiName: the namespace
     };
 
     int send(const char* method, void* params_owned, Kind kind, const std::string& arg = {});
     void queue_subscribe();
     void queue_metadata(const std::string& filename);
+    void queue_names();
+    void queue_printer_info();
     Changes handle_response(int id, const void* root);
     Changes handle_notification(const std::string& method, const void* params);
     bool apply_status(const void* status);
@@ -73,7 +85,7 @@ private:
 
     int next_id_ = 1;
     std::map<int, Pending> pending_;
-    std::vector<std::string> outgoing_;
+    std::vector<Outgoing> outgoing_;
 
     PrinterSnapshot snap_;
     std::optional<Palette> palette_;
@@ -85,6 +97,8 @@ private:
     float display_progress_ = 0.0f, sdcard_progress_ = 0.0f;
     int meta_layers_ = 0;
     int info_total_layer_ = 0;
+    // The printer's name: what Mainsail or Fluidd call it, else Klipper's hostname.
+    std::string mainsail_name_, fluidd_name_, hostname_;
 };
 
 }  // namespace knomi::mr

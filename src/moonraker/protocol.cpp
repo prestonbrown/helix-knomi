@@ -120,7 +120,7 @@ int Session::send(const char* method, void* params_owned, Kind kind, const std::
     cJSON_AddNumberToObject(req.get(), "id", id);
     char* text = cJSON_PrintUnformatted(req.get());
     if (text) {
-        outgoing_.emplace_back(text);
+        outgoing_.push_back(Outgoing{id, text});
         cJSON_free(text);
         pending_[id] = Pending{kind, arg};
     }
@@ -139,6 +139,7 @@ void Session::on_connected() {
     send("server.connection.identify", ident, Kind::Identify);
     send("server.info", nullptr, Kind::ServerInfo);
     request_theme();
+    queue_names();
 }
 
 Changes Session::on_disconnected() {
@@ -181,23 +182,43 @@ void Session::queue_subscribe() {
     send("printer.objects.subscribe", params, Kind::Subscribe);
 }
 
+// The name the user gave the printer in Mainsail or Fluidd, which both keep it in
+// Moonraker's database. Either may be absent.
+void Session::queue_names() {
+    struct Source {
+        const char* ns;
+        const char* key;
+    };
+    for (const Source& src : {Source{"mainsail", "general.printername"}, Source{"fluidd", "uiSettings.general.instanceName"}}) {
+        cJSON* p = cJSON_CreateObject();
+        cJSON_AddStringToObject(p, "namespace", src.ns);
+        cJSON_AddStringToObject(p, "key", src.key);
+        send("server.database.get_item", p, Kind::UiName, src.ns);
+    }
+}
+
+void Session::queue_printer_info() { send("printer.info", nullptr, Kind::PrinterInfo); }
+
 void Session::queue_metadata(const std::string& filename) {
     cJSON* p = cJSON_CreateObject();
     cJSON_AddStringToObject(p, "filename", filename.c_str());
     send("server.files.metadata", p, Kind::Metadata, filename);
 }
 
-std::vector<std::string> Session::take_outgoing() {
-    std::vector<std::string> out;
+std::vector<Outgoing> Session::take_outgoing() {
+    std::vector<Outgoing> out;
     out.swap(outgoing_);
     return out;
 }
+
+void Session::send_failed(int id) { pending_.erase(id); }
 
 void Session::rebuild() {
     snap_.progress = clamp01(display_progress_ > 0.0f ? display_progress_ : sdcard_progress_);
     const bool klippy_down = snap_.klippy == KlippyState::Shutdown || snap_.klippy == KlippyState::Error;
     snap_.message = (klippy_down && !webhook_message_.empty()) ? webhook_message_ : print_message_;
     snap_.layer_total = info_total_layer_ > 0 ? info_total_layer_ : meta_layers_;
+    snap_.printer_name = !mainsail_name_.empty() ? mainsail_name_ : (!fluidd_name_.empty() ? fluidd_name_ : hostname_);
 }
 
 bool Session::apply_status(const void* status) {
@@ -317,7 +338,12 @@ Changes Session::handle_response(int id, const void* root) {
                     const bool differs = snap_.klippy != *ks;
                     snap_.klippy = *ks;
                     c.snapshot = differs;
-                    if (*ks == KlippyState::Ready) queue_subscribe();
+                    // Klipper answers queries while shut down or in error too, and the
+                    // subscription is what carries its message for those states.
+                    if (*ks == KlippyState::Ready || *ks == KlippyState::Shutdown || *ks == KlippyState::Error) {
+                        queue_subscribe();
+                        queue_printer_info();
+                    }
                 }
             }
             break;
@@ -331,6 +357,30 @@ Changes Session::handle_response(int id, const void* root) {
         case Kind::Theme:
             c.palette = apply_theme(root);
             break;
+        case Kind::PrinterInfo: {
+            std::string host;
+            if (failed || !as_string(member(result, "hostname"), host)) break;
+            hostname_ = host;
+            const std::string before = snap_.printer_name;
+            rebuild();
+            c.snapshot = snap_.printer_name != before;
+            break;
+        }
+        case Kind::UiName: {
+            // Not found means that UI never named the printer; other errors are transient.
+            std::string name;
+            if (failed) {
+                const cJSON* code = member(member(root, "error"), "code");
+                if (!cJSON_IsNumber(code) || code->valueint != 404) break;
+            } else {
+                as_string(member(result, "value"), name);
+            }
+            (p.arg == "mainsail" ? mainsail_name_ : fluidd_name_) = name;
+            const std::string before = snap_.printer_name;
+            rebuild();
+            c.snapshot = snap_.printer_name != before;
+            break;
+        }
     }
     return c;
 }
@@ -345,6 +395,7 @@ Changes Session::handle_notification(const std::string& method, const void* para
         snap_.klippy = KlippyState::Ready;
         // Klipper restarted: its objects were rebuilt, so the subscription is gone.
         queue_subscribe();
+        queue_printer_info();
         request_theme();
     } else if (method == "notify_klippy_shutdown") {
         c.snapshot = snap_.klippy != KlippyState::Shutdown;

@@ -68,10 +68,12 @@ void MoonrakerWs::on_event(void* self, const char*, int32_t id, void* data) {
     switch (id) {
         case WEBSOCKET_EVENT_CONNECTED: {
             ESP_LOGI(kTag, "connected to %s:%u", ws->host_.c_str(), ws->port_);
-            std::lock_guard<std::mutex> lock(ws->mu_);
-            ws->rx_.clear();
-            ws->session_.on_connected();
-            ws->flush_outgoing_locked();
+            {
+                std::lock_guard<std::mutex> lock(ws->mu_);
+                ws->rx_.clear();
+                ws->session_.on_connected();
+            }
+            ws->flush_outgoing();
             ws->connected_ = true;
             break;
         }
@@ -107,20 +109,32 @@ void MoonrakerWs::handle_data(const char* data, int len, int payload_len, int of
         }
         c = session_.handle_message(rx_.data(), rx_.size());
         rx_.clear();
-        flush_outgoing_locked();
         snap = session_.snapshot();
         pal = session_.palette();
     }
+    flush_outgoing();
     publish(c, snap, pal);
 }
 
-void MoonrakerWs::flush_outgoing_locked() {
-    if (!client_) return;
-    auto handle = static_cast<esp_websocket_client_handle_t>(client_);
-    for (const std::string& req : session_.take_outgoing()) {
-        const int sent = esp_websocket_client_send_text(handle, req.data(), static_cast<int>(req.size()),
+// Runs without mu_: the client task holds the client's own lock while it delivers data and
+// then waits for mu_, so a send under mu_ from another task would stall both. The handle
+// stays valid here: only run() destroys it, and destroy waits for the client task.
+void MoonrakerWs::flush_outgoing() {
+    esp_websocket_client_handle_t handle;
+    std::vector<mr::Outgoing> reqs;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!client_) return;
+        handle = static_cast<esp_websocket_client_handle_t>(client_);
+        reqs = session_.take_outgoing();
+    }
+    for (const mr::Outgoing& req : reqs) {
+        const int sent = esp_websocket_client_send_text(handle, req.text.data(), static_cast<int>(req.text.size()),
                                                         pdMS_TO_TICKS(kSendTimeoutMs));
-        if (sent < 0) ESP_LOGW(kTag, "send failed: %.60s", req.c_str());
+        if (sent >= 0) continue;
+        ESP_LOGW(kTag, "send failed: %.60s", req.text.c_str());
+        std::lock_guard<std::mutex> lock(mu_);
+        session_.send_failed(req.id);
     }
 }
 
@@ -197,9 +211,11 @@ void MoonrakerWs::run() {
             }
             if (now - theme_ms >= kThemeRefreshMs) {
                 theme_ms = now;
-                std::lock_guard<std::mutex> lock(mu_);
-                session_.request_theme();
-                flush_outgoing_locked();
+                {
+                    std::lock_guard<std::mutex> lock(mu_);
+                    session_.request_theme();
+                }
+                flush_outgoing();
             }
         }
 
