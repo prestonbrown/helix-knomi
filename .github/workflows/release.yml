@@ -1,5 +1,6 @@
 # Builds the firmware for a v* tag and publishes it where devices check for updates:
-#   <R2_PUBLIC_URL>/knomi/releases/v<version>/helix-knomi-knomi2.bin
+#   <R2_PUBLIC_URL>/knomi/releases/v<version>/helix-knomi-<board>.bin (knomi2, fly-halo)
+#   <R2_PUBLIC_URL>/knomi/releases/v<version>/helix-knomi-fly-halo-usb-full.bin (first install)
 #   <R2_PUBLIC_URL>/knomi/<channel>/manifest.json
 # A prerelease tag (v0.2.0-beta.1) goes to the beta channel only; a plain release goes to
 # stable and beta, so beta users are never left behind a stable release.
@@ -55,18 +56,24 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           cd firmware
           idf.py build
+          idf.py -B build-halo -DKNOMI_BOARD=fly-halo build
+          # The FLY-Halo's first install is over USB (its stock firmware has no upload page):
+          # one image with bootloader, partition table and app, written at 0x0.
+          (cd build-halo && esptool.py --chip esp32s3 merge_bin -o merged.bin @flash_args)
 
       - name: Stage the image
         shell: bash
         run: |
           mkdir -p release-files
           cp firmware/build/helix_knomi.bin release-files/helix-knomi-knomi2.bin
+          cp firmware/build-halo/helix_knomi.bin release-files/helix-knomi-fly-halo.bin
+          cp firmware/build-halo/merged.bin release-files/helix-knomi-fly-halo-usb-full.bin
           ls -l release-files
 
       - uses: actions/upload-artifact@v4
         with:
           name: release-files
-          path: release-files/helix-knomi-knomi2.bin
+          path: release-files/*.bin
           if-no-files-found: error
 
   publish:
@@ -105,7 +112,8 @@ jobs:
           fi
           for channel in $channels; do
             python3 scripts/make-manifest.py --version "$VERSION" --channel "$channel" \
-              --bin release-files/helix-knomi-knomi2.bin --notes-file "$notes_file" \
+              --asset knomi2=release-files/helix-knomi-knomi2.bin \
+              --asset fly-halo=release-files/helix-knomi-fly-halo.bin --notes-file "$notes_file" \
               --base-url "$R2_PUBLIC_URL" --out "release-files/manifest-${channel}.json"
           done
 
@@ -127,10 +135,11 @@ jobs:
             done
           }
 
-          # The image lands before any manifest names it, so a device never sees a 404.
-          s3cp release-files/helix-knomi-knomi2.bin \
-            "s3://${R2_BUCKET}/knomi/releases/v${VERSION}/helix-knomi-knomi2.bin" \
-            --content-type application/octet-stream
+          # The images land before any manifest names them, so a device never sees a 404.
+          for f in release-files/*.bin; do
+            s3cp "$f" "s3://${R2_BUCKET}/knomi/releases/v${VERSION}/$(basename "$f")" \
+              --content-type application/octet-stream
+          done
 
           for channel in $CHANNELS; do
             s3cp "release-files/manifest-${channel}.json" \
@@ -149,7 +158,9 @@ jobs:
               exit 1
             fi
           done
-          curl -fsSI "${R2_PUBLIC_URL}/knomi/releases/v${VERSION}/helix-knomi-knomi2.bin" > /dev/null
+          for f in release-files/*.bin; do
+            curl -fsSI "${R2_PUBLIC_URL}/knomi/releases/v${VERSION}/$(basename "$f")" > /dev/null
+          done
 
       - name: GitHub release
         shell: bash
@@ -157,8 +168,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "v${VERSION}" release-files/helix-knomi-knomi2.bin --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "v${VERSION}" release-files/*.bin --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "v${VERSION}" release-files/helix-knomi-knomi2.bin --repo "$GITHUB_REPOSITORY" \
+            gh release create "v${VERSION}" release-files/*.bin --repo "$GITHUB_REPOSITORY" \
               --verify-tag --title "helix-knomi ${VERSION}" --notes-file release-files/notes.txt
           fi

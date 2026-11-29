@@ -8,6 +8,7 @@
 #include <mutex>
 #include <vector>
 
+#include "board.h"
 #include "boot_guard.h"
 #include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
@@ -144,7 +145,7 @@ void do_check() {
         if (body.size() > kMaxManifestBytes) return fail("the update manifest is too large");
     }
     Manifest m;
-    if (!parse_manifest(body.c_str(), kAssetKnomi2, &m, &err)) return fail("bad update manifest: " + err);
+    if (!parse_manifest(body.c_str(), BOARD_ASSET, &m, &err)) return fail("bad update manifest: " + err);
     const std::string cur = current_version();
     {
         std::lock_guard<std::mutex> l(g_mu);

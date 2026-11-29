@@ -117,3 +117,21 @@ TEST("the manifest scripts/make-manifest.py writes parses") {
     CHECK(m.asset.url == "https://releases.helixscreen.org/knomi/releases/v0.1.0/helix-knomi-knomi2.bin");
     CHECK(m.asset.size == 1657520);
 }
+
+TEST("each board takes its own image from a manifest that carries several") {
+    const std::string base = "https://releases.helixscreen.org/knomi/releases/v0.2.0/helix-knomi-";
+    auto entry = [&](const char* key, int size) {
+        return "\"" + std::string(key) + "\":{\"url\":\"" + base + key + ".bin\",\"sha256\":\"" + kDigest +
+               "\",\"size\":" + std::to_string(size) + "}";
+    };
+    const std::string json = "{\"version\":\"0.2.0\",\"assets\":{" + entry("knomi2", 111) + "," +
+                             entry("fly-halo", 222) + "}}";
+    Manifest k, h, none;
+    std::string err;
+    CHECK(parse_manifest(json.c_str(), "knomi2", &k, &err));
+    CHECK(parse_manifest(json.c_str(), "fly-halo", &h, &err));
+    CHECK(k.asset.size == 111 && k.asset.url == base + "knomi2.bin");
+    CHECK(h.asset.size == 222 && h.asset.url == base + "fly-halo.bin");
+    CHECK(!parse_manifest(json.c_str(), "knomi1", &none, &err));
+    CHECK(err.find("knomi1") != std::string::npos);
+}

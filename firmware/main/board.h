@@ -12,6 +12,8 @@
 // (github.com/Mellow-3D/FLY-Halo). No accelerometer. USB-C is the S3's native USB.
 // GPIO47 (runout input) and GPIO48 (power-off output) are left alone.
 #define BOARD_NAME "mellow-fly-halo"
+// Which image this board takes from a release manifest's "assets".
+#define BOARD_ASSET "fly-halo"
 
 #define BOARD_LCD_SIZE 240
 #define BOARD_LCD_MOSI 11
@@ -33,6 +35,8 @@
 #else
 
 #define BOARD_NAME "btt-knomi2"
+// Which image this board takes from a release manifest's "assets".
+#define BOARD_ASSET "knomi2"
 
 #define BOARD_LCD_SIZE 240
 #define BOARD_LCD_MOSI 14
