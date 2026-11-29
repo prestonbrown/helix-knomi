@@ -197,35 +197,33 @@ void arc(Target& t, const Arc& a, uint32_t rgb, int opa) {
         }
 
         Pixel* row = row_of(t, y);
-        // cu = cross(start, p) and cv = cross(p, end), stepped along the row.
-        float px = xa + 0.5f - a.cx;
-        float cu = ux * py - uy * px, cv = px * vy - py * vx;
-        for (int x = xa; x <= xb; x++, px += 1.0f, cu -= uy, cv += vy) {
-            if (x == hole_a) {
-                const int skip = hole_b - x;
-                x = hole_b;
-                px += skip;
-                cu -= uy * skip;
-                cv += vy * skip;
-                continue;
+        // Two runs, left and right of the hole (one when the row misses the hole).
+        const int runs[2][2] = {{xa, std::min(xb, hole_a == INT_MAX ? xb : hole_a - 1)},
+                                {std::max(xa, hole_b + 1), hole_a == INT_MAX ? xa - 1 : xb}};
+        for (const auto& run : runs) {
+            if (run[0] > run[1]) continue;
+            // cu = cross(start, p) and cv = cross(p, end), stepped along the row.
+            float px = run[0] + 0.5f - a.cx;
+            float cu = ux * py - uy * px, cv = px * vy - py * vx;
+            for (int x = run[0]; x <= run[1]; x++, px += 1.0f, cu -= uy, cv += vy) {
+                const bool in_angle = full || (wide ? (cu >= 0.0f || cv >= 0.0f) : (cu >= 0.0f && cv >= 0.0f));
+                if (in_angle && ((x >= sl1 && x <= sr1) || (x >= sl2 && x <= sr2))) {
+                    ink.put(row + x, opa);
+                    continue;
+                }
+                float cov;
+                if (in_angle) {
+                    cov = clamp01(hw + 0.5f - std::fabs(fsqrt(px * px + py2) - a.r));
+                } else {
+                    // Outside the span only the round caps can reach.
+                    const float d0 = (px - e0x) * (px - e0x) + (py - e0y) * (py - e0y);
+                    const float d1 = (px - e1x) * (px - e1x) + (py - e1y) * (py - e1y);
+                    const float dc = std::min(d0, d1);
+                    if (dc >= cap_out2) continue;
+                    cov = dc <= cap_in2 ? 1.0f : clamp01(hw + 0.5f - fsqrt(dc));
+                }
+                ink.put(row + x, static_cast<int>(cov * opa + 0.5f));
             }
-            const bool in_angle = full || (wide ? (cu >= 0.0f || cv >= 0.0f) : (cu >= 0.0f && cv >= 0.0f));
-            if (in_angle && ((x >= sl1 && x <= sr1) || (x >= sl2 && x <= sr2))) {
-                ink.put(row + x, opa);
-                continue;
-            }
-            float cov;
-            if (in_angle) {
-                cov = clamp01(hw + 0.5f - std::fabs(fsqrt(px * px + py2) - a.r));
-            } else {
-                // Outside the span only the round caps can reach.
-                const float d0 = (px - e0x) * (px - e0x) + (py - e0y) * (py - e0y);
-                const float d1 = (px - e1x) * (px - e1x) + (py - e1y) * (py - e1y);
-                const float dc = std::min(d0, d1);
-                if (dc >= cap_out2) continue;
-                cov = dc <= cap_in2 ? 1.0f : clamp01(hw + 0.5f - fsqrt(dc));
-            }
-            ink.put(row + x, static_cast<int>(cov * opa + 0.5f));
         }
     }
 }
