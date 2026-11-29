@@ -2,7 +2,8 @@
 # The faces, the state classifier and the fonts: the same sources the simulator builds.
 set(ROOT ${CMAKE_CURRENT_LIST_DIR}/../../..)
 idf_component_register(SRCS ${ROOT}/src/face_state.cpp ${ROOT}/src/palette.cpp
-                            ${ROOT}/src/readout.cpp ${ROOT}/src/faces/comet_ring.cpp
+                            ${ROOT}/src/readout.cpp ${ROOT}/src/effects.cpp
+                            ${ROOT}/src/faces/comet_ring.cpp ${ROOT}/src/faces/slosh.cpp
                             ${ROOT}/src/fonts/font_big_84.c ${ROOT}/src/fonts/font_bold_18.c
                             ${ROOT}/src/fonts/font_bold_14.c ${ROOT}/sim/scenario.cpp
                        INCLUDE_DIRS ${ROOT}/src ${ROOT}/sim

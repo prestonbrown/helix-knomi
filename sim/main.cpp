@@ -6,6 +6,7 @@
 //   knomi-sim                                   # SDL window, looping tour
 //   knomi-sim --headless --out DIR --seconds 40 # tour frames at 30 fps
 //   knomi-sim --headless --out DIR --still printing --progress 0.47
+//   --face comet|slosh picks the face (comet by default)
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -105,7 +106,8 @@ int main(int argc, char** argv) {
 #endif
     }
 
-    auto face = make_comet_face();
+    const char* face_name = arg(argc, argv, "--face", "comet");
+    auto face = std::strcmp(face_name, "slosh") ? make_comet_face() : make_slosh_face();
     face->build(lv_screen_active());
     add_round_mask();
 
@@ -131,6 +133,7 @@ int main(int argc, char** argv) {
         m.state = machine.update(m.snap, t);
         m.state_age_s = still_name ? frozen_done_age + t : t - machine.state_since_s();
         m.clock_text = clock_text();
+        face->accel(sim::toolhead_ax(t), 0.0f);
         face->tick(m, dt);
 
         lv_tick_inc(static_cast<uint32_t>(dt * 1000.0f));

@@ -34,5 +34,6 @@ public:
 };
 
 std::unique_ptr<Face> make_comet_face();
+std::unique_ptr<Face> make_slosh_face();
 
 }  // namespace knomi

@@ -33,7 +33,9 @@ target_link_libraries(lvgl PUBLIC m)
 # Faces and fonts: everything that draws.
 add_library(knomi_ui STATIC
     src/readout.cpp
+    src/effects.cpp
     src/faces/comet_ring.cpp
+    src/faces/slosh.cpp
     src/fonts/font_big_84.c
     src/fonts/font_bold_18.c
     src/fonts/font_bold_14.c)

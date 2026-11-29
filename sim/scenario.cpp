@@ -72,6 +72,16 @@ PrinterSnapshot tour(float t) {
     return s;
 }
 
+float toolhead_ax(float t) {
+    const float cycle = std::fmod(t, 14.0f);
+    if (cycle < 8.0f) {
+        const float period = 0.55f, ph = std::fmod(t, period) / period;
+        auto bump = [](float d) { return std::exp(-(d * 18.0f) * (d * 18.0f)); };
+        return bump(ph - 0.5f) - bump(ph) - bump(ph - 1.0f);
+    }
+    return std::cos(t * 2.2f) * 0.35f;
+}
+
 bool still(const char* name, float progress, PrinterSnapshot* out, float* done_age_s) {
     PrinterSnapshot s = base();
     *done_age_s = 2.0f;

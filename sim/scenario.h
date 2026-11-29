@@ -11,6 +11,10 @@ namespace knomi::sim {
 constexpr float kTourLength = 40.0f;
 PrinterSnapshot tour(float t);
 
+// Simulated toolhead acceleration in g along X: infill zig-zags with sharp reversals for
+// eight seconds, then six seconds of smooth perimeter loops.
+float toolhead_ax(float t);
+
 // A frozen snapshot for one named state ("heating", "printing", "attention", "done",
 // "error", "idle", "offline") at a given progress, for stills.
 bool still(const char* name, float progress, PrinterSnapshot* out, float* done_age_s);
