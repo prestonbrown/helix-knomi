@@ -194,7 +194,7 @@ pre{white-space:pre-wrap;font-size:.72em;background:#0b0f12;padding:.6em;border-
 <button>Save and restart</button></form></div></details>
 <details><summary>Diagnostics</summary><pre id=s></pre></details>
 <script>
-const names={firmware:'Firmware',partition:'Slot',network:'Network',uptime:'Running for'};
+const names={firmware:'Firmware',partition:'Slot',network:'Network',uptime:'Running for',reset:'Last restart'};
 function dur(t){t=parseInt(t);const h=Math.floor(t/3600),m=Math.floor(t%3600/60);return h?h+'h '+m+'m':m+'m '+t%60+'s'}
 fetch('/status').then(r=>r.text()).then(t=>{s.textContent=t;let h='';
 for(const l of t.split('\n')){const m=l.match(/^(\w+)\s+(.*)$/);if(!m||!names[m[1]])continue;
@@ -218,6 +218,23 @@ esp_err_t get_root(httpd_req_t* r) {
     return e;
 }
 
+const char* reset_reason_name(esp_reset_reason_t r) {
+    switch (r) {
+        case ESP_RST_POWERON: return "power on";
+        case ESP_RST_SW: return "restart (software)";
+        case ESP_RST_PANIC: return "crash (panic)";
+        case ESP_RST_INT_WDT: return "crash (interrupt watchdog)";
+        case ESP_RST_TASK_WDT: return "crash (task watchdog)";
+        case ESP_RST_WDT: return "crash (watchdog)";
+        case ESP_RST_BROWNOUT: return "brownout";
+        case ESP_RST_DEEPSLEEP: return "deep sleep";
+        case ESP_RST_USB: return "USB reset";
+        case ESP_RST_JTAG: return "JTAG reset";
+        case ESP_RST_EXT: return "reset pin";
+        default: return "other";
+    }
+}
+
 esp_err_t get_status(httpd_req_t* r) {
     const esp_app_desc_t* app = esp_app_get_description();
     const esp_partition_t* run = esp_ota_get_running_partition();
@@ -230,10 +247,10 @@ esp_err_t get_status(httpd_req_t* r) {
     }
     snprintf(body, sizeof body,
              "firmware   %s %s\nbuilt      %s %s\npartition  %s (%s)\nnetwork    %s\nuptime     %llds\n"
-             "fps        %.1f\nheap       %u internal, %u psram\n",
+             "reset      %s\nfps        %.1f\nheap       %u internal, %u psram\n",
              app->project_name, app->version, app->date, app->time, run ? run->label : "?", boot_guard_state().c_str(),
              net.c_str(),
-             esp_timer_get_time() / 1000000, display_fps(),
+             esp_timer_get_time() / 1000000, reset_reason_name(esp_reset_reason()), display_fps(),
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
     httpd_resp_set_type(r, "text/plain");
