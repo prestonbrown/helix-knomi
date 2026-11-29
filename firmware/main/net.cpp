@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "net.h"
+
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+
+#include "display.h"
+#include "esp_app_desc.h"
+#include "esp_event.h"
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_ota_ops.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "mdns.h"
+#include "nvs.h"
+
+namespace knomi::hw {
+
+namespace {
+
+constexpr const char* kTag = "net";
+constexpr const char* kNvsNs = "knomi";
+constexpr int kStaAttempts = 8;
+
+std::mutex g_mu;
+std::string g_status = "connecting";
+std::string g_ap_name;
+int g_sta_failures = 0;
+bool g_ap_mode = false;
+
+void set_status(const std::string& s) {
+    std::lock_guard<std::mutex> l(g_mu);
+    g_status = s;
+}
+
+void start_ap();
+
+void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        esp_wifi_connect();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        if (g_ap_mode) return;
+        if (++g_sta_failures >= kStaAttempts) {
+            ESP_LOGW(kTag, "station failed %d times; opening the setup access point", g_sta_failures);
+            start_ap();
+            return;
+        }
+        set_status("connecting");
+        esp_wifi_connect();
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        auto* ev = static_cast<ip_event_got_ip_t*>(data);
+        char ip[20];
+        snprintf(ip, sizeof ip, IPSTR, IP2STR(&ev->ip_info.ip));
+        g_sta_failures = 0;
+        set_status(ip);
+        ESP_LOGI(kTag, "got ip %s", ip);
+    }
+}
+
+void start_ap() {
+    g_ap_mode = true;
+    wifi_config_t ap = {};
+    std::snprintf(reinterpret_cast<char*>(ap.ap.ssid), sizeof ap.ap.ssid, "%s", g_ap_name.c_str());
+    ap.ap.ssid_len = static_cast<uint8_t>(g_ap_name.size());
+    ap.ap.channel = 1;
+    ap.ap.max_connection = 2;
+    ap.ap.authmode = WIFI_AUTH_OPEN;
+    esp_wifi_set_mode(WIFI_MODE_APSTA);
+    esp_wifi_set_config(WIFI_IF_AP, &ap);
+    set_status("AP " + g_ap_name + " (192.168.4.1)");
+    ESP_LOGI(kTag, "access point %s up", g_ap_name.c_str());
+}
+
+bool load_our_creds(wifi_config_t* sta) {
+    nvs_handle_t h;
+    if (nvs_open(kNvsNs, NVS_READONLY, &h) != ESP_OK) return false;
+    size_t n1 = sizeof sta->sta.ssid, n2 = sizeof sta->sta.password;
+    const bool ok = nvs_get_str(h, "ssid", reinterpret_cast<char*>(sta->sta.ssid), &n1) == ESP_OK &&
+                    nvs_get_str(h, "pass", reinterpret_cast<char*>(sta->sta.password), &n2) == ESP_OK;
+    nvs_close(h);
+    return ok && sta->sta.ssid[0];
+}
+
+// ---- HTTP ----
+
+const char kPage[] = R"HTML(<!doctype html><meta name=viewport content="width=device-width">
+<title>helix-knomi</title><style>body{font:16px system-ui;margin:2em;max-width:34em}
+input,button{font:inherit;margin:.3em 0}pre{background:#eee;padding:.6em}</style>
+<h1>helix-knomi</h1><pre id=s>loading</pre>
+<h2>Firmware</h2><input type=file id=f accept=.bin><button onclick=up()>Install</button><p id=p></p>
+<h2>WiFi</h2><form method=post action=/wifi><input name=ssid placeholder=SSID><br>
+<input name=pass type=password placeholder=Password><br><button>Save and restart</button></form>
+<script>
+fetch('/status').then(r=>r.text()).then(t=>s.textContent=t);
+function up(){const x=f.files[0];if(!x)return;p.textContent='Uploading '+x.size+' bytes...';
+fetch('/update',{method:'POST',body:x}).then(r=>r.text()).then(t=>p.textContent=t)
+.catch(e=>p.textContent='Failed: '+e)}
+</script>)HTML";
+
+esp_err_t get_root(httpd_req_t* r) {
+    httpd_resp_set_type(r, "text/html");
+    return httpd_resp_send(r, kPage, HTTPD_RESP_USE_STRLEN);
+}
+
+esp_err_t get_status(httpd_req_t* r) {
+    const esp_app_desc_t* app = esp_app_get_description();
+    const esp_partition_t* run = esp_ota_get_running_partition();
+    char body[512];
+    std::string net;
+    {
+        std::lock_guard<std::mutex> l(g_mu);
+        net = g_status;
+    }
+    snprintf(body, sizeof body,
+             "firmware   %s %s\nbuilt      %s %s\npartition  %s\nnetwork    %s\nuptime     %llds\n"
+             "fps        %.1f\nheap       %u internal, %u psram\n",
+             app->project_name, app->version, app->date, app->time, run ? run->label : "?", net.c_str(),
+             esp_timer_get_time() / 1000000, display_fps(),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
+    httpd_resp_set_type(r, "text/plain");
+    return httpd_resp_send(r, body, HTTPD_RESP_USE_STRLEN);
+}
+
+void restart_soon() {
+    xTaskCreate([](void*) {
+        vTaskDelay(pdMS_TO_TICKS(800));
+        esp_restart();
+    }, "restart", 2048, nullptr, 5, nullptr);
+}
+
+// Raw body: the page's fetch() and `curl --data-binary @fw.bin http://ip/update`.
+esp_err_t post_update(httpd_req_t* r) {
+    const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
+    if (!target) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "no OTA slot");
+    ESP_LOGI(kTag, "update: %d bytes into %s", r->content_len, target->label);
+    esp_ota_handle_t ota;
+    if (esp_ota_begin(target, OTA_SIZE_UNKNOWN, &ota) != ESP_OK)
+        return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "ota begin failed");
+    static char buf[4096];
+    int left = r->content_len;
+    while (left > 0) {
+        const int n = httpd_req_recv(r, buf, left < static_cast<int>(sizeof buf) ? left : sizeof buf);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n <= 0 || esp_ota_write(ota, buf, n) != ESP_OK) {
+            esp_ota_abort(ota);
+            return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "upload failed");
+        }
+        left -= n;
+    }
+    if (esp_ota_end(ota) != ESP_OK)
+        return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "image failed verification");
+    if (esp_ota_set_boot_partition(target) != ESP_OK)
+        return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "could not select the new image");
+    httpd_resp_sendstr(r, "Installed. Restarting.");
+    restart_soon();
+    return ESP_OK;
+}
+
+void url_decode(char* s) {
+    char* o = s;
+    for (; *s; s++) {
+        if (*s == '+') *o++ = ' ';
+        else if (*s == '%' && s[1] && s[2]) {
+            char h[3] = {s[1], s[2], 0};
+            *o++ = static_cast<char>(strtol(h, nullptr, 16));
+            s += 2;
+        } else *o++ = *s;
+    }
+    *o = 0;
+}
+
+esp_err_t post_wifi(httpd_req_t* r) {
+    char body[256] = {};
+    const int n = httpd_req_recv(r, body, sizeof body - 1);
+    if (n <= 0) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "empty");
+    char ssid[33] = {}, pass[65] = {};
+    httpd_query_key_value(body, "ssid", ssid, sizeof ssid);
+    httpd_query_key_value(body, "pass", pass, sizeof pass);
+    url_decode(ssid);
+    url_decode(pass);
+    if (!ssid[0]) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "SSID is empty");
+    nvs_handle_t h;
+    ESP_ERROR_CHECK(nvs_open(kNvsNs, NVS_READWRITE, &h));
+    nvs_set_str(h, "ssid", ssid);
+    nvs_set_str(h, "pass", pass);
+    nvs_commit(h);
+    nvs_close(h);
+    httpd_resp_sendstr(r, "Saved. Restarting.");
+    restart_soon();
+    return ESP_OK;
+}
+
+void start_http() {
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.recv_wait_timeout = 30;
+    cfg.stack_size = 8192;
+    httpd_handle_t s = nullptr;
+    ESP_ERROR_CHECK(httpd_start(&s, &cfg));
+    const httpd_uri_t uris[] = {
+        {"/", HTTP_GET, get_root, nullptr},
+        {"/status", HTTP_GET, get_status, nullptr},
+        {"/update", HTTP_POST, post_update, nullptr},
+        {"/wifi", HTTP_POST, post_wifi, nullptr},
+    };
+    for (const auto& u : uris) httpd_register_uri_handler(s, &u);
+}
+
+}  // namespace
+
+std::string net_status() {
+    std::lock_guard<std::mutex> l(g_mu);
+    return g_status;
+}
+
+void net_start() {
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    esp_netif_create_default_wifi_sta();
+    esp_netif_create_default_wifi_ap();
+    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&init));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, nullptr));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, nullptr));
+
+    uint8_t mac[6];
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    char name[32];
+    snprintf(name, sizeof name, "helix-knomi-%02x%02x", mac[4], mac[5]);
+    g_ap_name = name;
+
+    // Ours first; else whatever the stock firmware left in esp_wifi's own NVS store.
+    wifi_config_t sta = {};
+    const bool ours = load_our_creds(&sta);
+    if (!ours) esp_wifi_get_config(WIFI_IF_STA, &sta);
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    if (sta.sta.ssid[0]) {
+        ESP_LOGI(kTag, "joining '%s' (%s credentials)", reinterpret_cast<char*>(sta.sta.ssid), ours ? "our" : "stored");
+        esp_wifi_set_config(WIFI_IF_STA, &sta);
+        ESP_ERROR_CHECK(esp_wifi_start());
+    } else {
+        ESP_ERROR_CHECK(esp_wifi_start());
+        start_ap();
+    }
+    esp_wifi_set_ps(WIFI_PS_NONE);
+
+    mdns_init();
+    mdns_hostname_set(name);
+    mdns_service_add(nullptr, "_http", "_tcp", 80, nullptr, 0);
+    start_http();
+}
+
+}  // namespace knomi::hw

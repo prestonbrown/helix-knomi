@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "display.h"
+
+#include "board.h"
+#include "driver/gpio.h"
+#include "driver/ledc.h"
+#include "driver/spi_master.h"
+#include "esp_heap_caps.h"
+#include "esp_lcd_gc9a01.h"
+#include "esp_lcd_panel_io.h"
+#include "esp_lcd_panel_ops.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+namespace knomi::hw {
+
+namespace {
+
+constexpr const char* kTag = "display";
+constexpr int kSize = BOARD_LCD_SIZE;
+constexpr int kBufLines = 40;
+
+esp_lcd_panel_handle_t g_panel = nullptr;
+volatile uint32_t g_frames = 0;
+float g_fps = 0.0f;
+int64_t g_fps_window_start = 0;
+uint32_t g_fps_window_frames = 0;
+
+bool on_color_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void* user) {
+    lv_display_flush_ready(static_cast<lv_display_t*>(user));
+    return false;
+}
+
+void flush(lv_display_t* disp, const lv_area_t* area, uint8_t* px) {
+    // The panel takes big-endian RGB565 over SPI.
+    lv_draw_sw_rgb565_swap(px, lv_area_get_size(area));
+    esp_lcd_panel_draw_bitmap(g_panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, px);
+    if (lv_display_flush_is_last(disp)) {
+        g_frames = g_frames + 1;
+        const int64_t now = esp_timer_get_time();
+        if (g_fps_window_start == 0) g_fps_window_start = now;
+        g_fps_window_frames++;
+        if (now - g_fps_window_start >= 1000000) {
+            g_fps = g_fps_window_frames * 1e6f / static_cast<float>(now - g_fps_window_start);
+            g_fps_window_frames = 0;
+            g_fps_window_start = now;
+        }
+    }
+}
+
+uint32_t tick_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
+
+void backlight_init() {
+    ledc_timer_config_t t = {};
+    t.speed_mode = LEDC_LOW_SPEED_MODE;
+    t.duty_resolution = LEDC_TIMER_10_BIT;
+    t.timer_num = LEDC_TIMER_0;
+    t.freq_hz = 5000;
+    t.clk_cfg = LEDC_AUTO_CLK;
+    ESP_ERROR_CHECK(ledc_timer_config(&t));
+    ledc_channel_config_t c = {};
+    c.gpio_num = BOARD_LCD_BL;
+    c.speed_mode = LEDC_LOW_SPEED_MODE;
+    c.channel = LEDC_CHANNEL_0;
+    c.timer_sel = LEDC_TIMER_0;
+    c.duty = 1023;
+    ESP_ERROR_CHECK(ledc_channel_config(&c));
+}
+
+void color_bars() {
+    static const uint16_t kColors[] = {0xFFFF, 0xFFE0, 0x07FF, 0x07E0, 0xF81F, 0xF800, 0x001F, 0x0000};
+    const int band = kSize / 8;
+    uint16_t* line = static_cast<uint16_t*>(heap_caps_malloc(kSize * band * 2, MALLOC_CAP_DMA));
+    for (int b = 0; b < 8; b++) {
+        const uint16_t c = static_cast<uint16_t>((kColors[b] >> 8) | (kColors[b] << 8));
+        for (int i = 0; i < kSize * band; i++) line[i] = c;
+        esp_lcd_panel_draw_bitmap(g_panel, 0, b * band, kSize, (b + 1) * band, line);
+    }
+    vTaskDelay(pdMS_TO_TICKS(50));
+    heap_caps_free(line);
+}
+
+}  // namespace
+
+float display_fps() { return g_fps; }
+
+lv_display_t* display_init() {
+    backlight_init();
+
+    spi_bus_config_t bus = {};
+    bus.mosi_io_num = BOARD_LCD_MOSI;
+    bus.miso_io_num = -1;
+    bus.sclk_io_num = BOARD_LCD_SCLK;
+    bus.quadwp_io_num = -1;
+    bus.quadhd_io_num = -1;
+    bus.max_transfer_sz = kSize * kBufLines * 2;
+    ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO));
+
+    lv_init();
+    lv_tick_set_cb(tick_ms);
+    lv_display_t* disp = lv_display_create(kSize, kSize);
+
+    esp_lcd_panel_io_handle_t io = nullptr;
+    esp_lcd_panel_io_spi_config_t io_cfg = {};
+    io_cfg.dc_gpio_num = BOARD_LCD_DC;
+    io_cfg.cs_gpio_num = BOARD_LCD_CS;
+    io_cfg.pclk_hz = BOARD_LCD_SPI_HZ;
+    io_cfg.lcd_cmd_bits = 8;
+    io_cfg.lcd_param_bits = 8;
+    io_cfg.spi_mode = 0;
+    io_cfg.trans_queue_depth = 10;
+    io_cfg.on_color_trans_done = on_color_done;
+    io_cfg.user_ctx = disp;
+    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(static_cast<esp_lcd_spi_bus_handle_t>(SPI2_HOST), &io_cfg, &io));
+
+    esp_lcd_panel_dev_config_t panel_cfg = {};
+    panel_cfg.reset_gpio_num = BOARD_LCD_RST;
+    panel_cfg.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR;
+    panel_cfg.bits_per_pixel = 16;
+    ESP_ERROR_CHECK(esp_lcd_new_panel_gc9a01(io, &panel_cfg, &g_panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_reset(g_panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_init(g_panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_invert_color(g_panel, true));
+    ESP_ERROR_CHECK(esp_lcd_panel_mirror(g_panel, true, false));
+    ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(g_panel, true));
+
+    // Bars top to bottom: white, yellow, cyan, green, magenta, red, blue, black. A swapped
+    // order or wrong colors on the device means the RGB order or inversion above is wrong.
+    // Their transfer-done callbacks mark an LVGL flush ready that never started, which is
+    // harmless before any buffers exist.
+    color_bars();
+    ESP_LOGI(kTag, "panel up, color bars shown");
+    vTaskDelay(pdMS_TO_TICKS(1500));
+
+    const size_t buf_bytes = kSize * kBufLines * 2;
+    void* b1 = heap_caps_malloc(buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    void* b2 = heap_caps_malloc(buf_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
+    lv_display_set_buffers(disp, b1, b2, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(disp, flush);
+    return disp;
+}
+
+}  // namespace knomi::hw

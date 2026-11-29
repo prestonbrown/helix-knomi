@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Probe build: proves the image boots from BTT's bootloader, drives the panel, joins WiFi
+// and can replace itself over the air. It runs the simulator's tour on the real screen,
+// with the address and frame rate along the bottom, and reports over serial and /status.
+#include <ctime>
+#include <string>
+
+#include "display.h"
+#include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_timer.h"
+#include "face.h"
+#include "face_state.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "net.h"
+#include "nvs_flash.h"
+#include "scenario.h"
+
+LV_FONT_DECLARE(font_bold_14);
+
+using namespace knomi;
+
+namespace {
+constexpr const char* kTag = "app";
+}
+
+extern "C" void app_main() {
+    const esp_partition_t* run = esp_ota_get_running_partition();
+    ESP_LOGI(kTag, "helix-knomi probe starting from %s", run ? run->label : "?");
+
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGW(kTag, "NVS unreadable (%s); erasing it", esp_err_to_name(err));
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+
+    // Network before anything that could fail on this board: the update page must come up
+    // even if the panel code is wrong.
+    hw::net_start();
+    hw::display_init();
+
+    auto face = make_comet_face();
+    face->build(lv_screen_active());
+
+    lv_obj_t* info = lv_label_create(lv_layer_top());
+    lv_obj_set_style_text_font(info, &font_bold_14, 0);
+    lv_obj_set_style_text_color(info, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_color(info, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(info, 170, 0);
+    lv_obj_set_style_pad_hor(info, 6, 0);
+    lv_obj_align(info, LV_ALIGN_BOTTOM_MID, 0, -12);
+
+    FaceStateConfig cfg;
+    cfg.done_hold_s = 5.0f;
+    FaceStateMachine machine(cfg);
+
+    const int64_t start = esp_timer_get_time();
+    int64_t last = start, last_log = start;
+    for (;;) {
+        const int64_t now_us = esp_timer_get_time();
+        const float t = (now_us - start) / 1e6f;
+        const float dt = (now_us - last) / 1e6f;
+        last = now_us;
+
+        FaceModel m;
+        m.now_s = t;
+        m.snap = sim::tour(t);
+        m.state = machine.update(m.snap, t);
+        m.state_age_s = t - machine.state_since_s();
+        face->tick(m, dt);
+
+        char line[64];
+        snprintf(line, sizeof line, "%s  %.0f fps", hw::net_status().c_str(), hw::display_fps());
+        lv_label_set_text(info, line);
+
+        const uint32_t wait = lv_timer_handler();
+        if (now_us - last_log > 5000000) {
+            last_log = now_us;
+            ESP_LOGI(kTag, "state %s, %s", to_string(m.state), line);
+        }
+        vTaskDelay(pdMS_TO_TICKS(wait < 5 ? 5 : (wait > 30 ? 30 : wait)));
+    }
+}
