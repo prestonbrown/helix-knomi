@@ -37,12 +37,12 @@ using Json = std::unique_ptr<cJSON, JsonDeleter>;
 
 const char kHead[] = R"HTML(<!doctype html><html><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>helix-knomi</title><style>
-:root{--bg:#0c1013;--card:#151b1f;--line:#253037;--field:#1b2329;--fg:#e8eef2;--muted:#93a3ad;
---accent:#1fbf8f;--accent-ink:#04110c;--err:#ff7a7a;--r:14px}
+:root{--bg:#19191c;--card:#202023;--line:#36363c;--field:#27272b;--fg:#e8e8ec;--muted:#a3a3ab;
+--accent:#3a7cc8;--accent-ink:#ffffff;--err:#d94848;--top:#1d1d20;--alt:#353539;--sel:#1e2c3d;--r:14px}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:var(--accent)}
-.top{border-bottom:1px solid var(--line);background:#0f1417}
+.top{border-bottom:1px solid var(--line);background:var(--top)}
 .top .in{max-width:1040px;margin:0 auto;padding:12px max(16px,env(safe-area-inset-left));display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:10px;font-weight:650;font-size:1.05em;margin-right:auto}
 .brand small{display:block;font-weight:400;color:var(--muted);font-size:.78em}
@@ -62,7 +62,7 @@ border:1px solid var(--line);background:var(--field);color:inherit}
 input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}
 input[type=range]{padding:0;min-height:32px;accent-color:var(--accent);background:none;border:0}
 button{background:var(--accent);color:var(--accent-ink);border:0;font-weight:650;cursor:pointer;margin-top:14px}
-button.alt{background:#24313a;color:var(--fg)}button:disabled{opacity:.5;cursor:default}
+button.alt{background:var(--alt);color:var(--fg)}button:disabled{opacity:.5;cursor:default}
 button:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
 .row{display:flex;gap:10px}.row>*{flex:1;min-width:0}.row>.port{flex:0 0 7.5em}
 .msg{min-height:1.4em;margin:10px 0 0;color:var(--muted);font-size:.92em}.err{color:var(--err)}
@@ -70,8 +70,8 @@ button:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
 .chk input{width:20px;min-height:20px;margin:0;accent-color:var(--accent)}
 .pick{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 14px;border:1px solid var(--line);
 border-radius:10px;margin:8px 0;cursor:pointer;background:var(--field)}
-.pick:hover{border-color:#3a4a54}.pick small{color:var(--muted);font-size:.85em;white-space:nowrap}
-.pick.sel{border-color:var(--accent);background:#14302a}
+.pick:hover{border-color:var(--muted)}.pick small{color:var(--muted);font-size:.85em;white-space:nowrap}
+.pick.sel{border-color:var(--accent);background:var(--sel)}
 .list{max-height:320px;overflow:auto}
 .val{float:right;color:var(--fg);font-variant-numeric:tabular-nums}
 .hide{display:none}
@@ -79,16 +79,16 @@ border-radius:10px;margin:8px 0;cursor:pointer;background:var(--field)}
 .bar>div{height:100%;width:0;background:var(--accent);transition:width .3s}
 pre.notes{white-space:pre-wrap;background:var(--field);padding:10px 12px;border-radius:10px;max-height:12em;overflow:auto;font:inherit;font-size:.9em;margin:12px 0 0}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:4px 0 0}.kv b{color:var(--muted);font-weight:500}
-.savebar{position:fixed;left:0;right:0;bottom:0;background:rgba(15,20,23,.94);border-top:1px solid var(--line);
+.savebar{position:fixed;left:0;right:0;bottom:0;background:var(--top);border-top:1px solid var(--line);
 backdrop-filter:blur(6px);padding:10px max(16px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-bottom))}
 .savebar .in{max-width:1040px;margin:0 auto;display:flex;align-items:center;gap:14px}
 .savebar button{margin:0;width:auto;padding:10px 28px}.savebar .msg{margin:0;flex:1}
 .steps{display:flex;gap:8px;margin:0 0 14px;color:var(--muted);font-size:.9em}
 .steps span{padding:4px 10px;border-radius:999px;background:var(--field)}.steps span.on{background:var(--accent);color:var(--accent-ink)}
-</style></head><body>
+</style><link rel=stylesheet href=/theme.css></head><body>
 <div class=top><div class=in><div class=brand><svg width=30 height=30 viewBox="0 0 30 30" aria-hidden=true>
-<circle cx=15 cy=15 r=11 fill=none stroke="#24313a" stroke-width=4 /><path d="M15 4a11 11 0 1 1-10.5 14.3" fill=none
-stroke="#1fbf8f" stroke-width=4 stroke-linecap=round /></svg><div>helix-knomi<small id=devname>&nbsp;</small></div></div>
+<circle cx=15 cy=15 r=11 fill=none style="stroke:var(--alt)" stroke-width=4 /><path d="M15 4a11 11 0 1 1-10.5 14.3" fill=none
+style="stroke:var(--accent)" stroke-width=4 stroke-linecap=round /></svg><div>helix-knomi<small id=devname>&nbsp;</small></div></div>
 <nav class=tabs><a href=/settings id=t-settings>Settings</a><a href=/setup id=t-setup>Setup</a><a href=/?status>Status</a></nav></div></div>
 )HTML";
 
@@ -125,15 +125,19 @@ function esc(t){const d=document.createElement('div');d.textContent=t;return d.i
 function discover(){window.dpicked=0;say('dmsg','Looking for printers...');dpoll('?scan=1')}
 function dpoll(q){if(window.dpicked&&!q)return;api('/api/discover'+(q||'')).then(d=>{if(window.dpicked&&!q)return;const a=d.printers;
 const pct=d.total?Math.round(100*d.probed/d.total):0;
-say('dmsg',d.scanning?'Looking for printers... '+pct+'%'+(a.length?' Tap one to use it:':''):
-a.length?'Tap one to use it:':'None found. Enter the address below.');
-$('list').innerHTML=a.map((p,i)=>'<div class=pick onclick="pick('+i+')"><span>'+esc(p.name)+
-'</span><small>'+esc(p.host)+(p.port==7125?'':':'+p.port)+'</small></div>').join('');window.found=a;
+say('dmsg',d.scanning?'Looking for printers... '+pct+'%'+(a.length?' \u00b7 tap one to use it':''):
+a.length?'Tap one to use it.':'None found. Enter the address below.');
+// The configured printer is marked; the address is shown only when it adds to the name.
+$('list').innerHTML=a.map((p,i)=>'<div class=pick onclick="pick('+i+')"><span>'+
+esc(p.name)+'</span><small>'+(p.name==p.host?'':esc(p.host))+(p.port==7125?'':':'+p.port)+'</small></div>').join('');window.found=a;marksel();
 window.derr=0;if(d.scanning)setTimeout(dpoll,1500)}).catch(()=>{if(++window.derr>5)
 return say('dmsg','Search failed. Enter the address below.',1);setTimeout(()=>dpoll(q),2000)})}
+// Marks the row for the printer in the host field (the configured one, or the one tapped).
+function marksel(){const h=$('host').value;document.querySelectorAll('#list .pick').forEach((e,j)=>
+e.classList.toggle('sel',!!(window.found&&window.found[j]&&window.found[j].host==h)))}
 // A tap is the user's choice: stop the search and the polling, and mark the row.
 function pick(i){const p=window.found[i];$('host').value=p.host;$('port').value=p.port;window.dpicked=1;
-fetch('/api/discover?stop=1').catch(()=>{});document.querySelectorAll('.pick').forEach((e,j)=>e.classList.toggle('sel',j==i));
+fetch('/api/discover?stop=1').catch(()=>{});marksel();
 say('dmsg',p.name+' selected.')}
 </script>
 )HTML";
@@ -142,7 +146,7 @@ const char kSettingsBody[] = R"HTML(<main class=wrap><div class=grid>
 <section class=card><h2>Printer</h2><p class=lead>The Moonraker this display follows.</p>
 <div id=dmsg class=msg></div><div id=list class=list></div>
 <button class=alt onclick=discover()>Search for printers</button>
-<div class=row><div><label for=host>Moonraker host</label><input id=host autocapitalize=off autocomplete=off></div>
+<div class=row><div><label for=host>Moonraker host</label><input id=host autocapitalize=off autocomplete=off oninput=marksel()></div>
 <div class=port><label for=port>Port</label><input id=port type=number min=1 max=65535 inputmode=numeric></div></div></section>
 <section class=card><h2>Display</h2><p class=lead>How the round screen looks.</p>
 <label for=face>Face</label><select id=face><option value=comet>Comet (progress ring)<option value=slosh>Slosh (liquid)</select>
@@ -171,7 +175,7 @@ const char kSettingsBody[] = R"HTML(<main class=wrap><div class=grid>
 <script>
 function fill(s){host.value=s.mr_host;port.value=s.mr_port;face.value=s.face;colors.value=s.colors=='helixscreen'?'helixscreen':'default';
 bright.value=s.brightness;bv.textContent=s.brightness;saver.value=s.saver;hold.value=s.done_hold_min;tz.value=s.tz;chan.value=s.channel;
-window.cur=s;if(s.tz=='UTC0'&&posixTz()!='UTC0'){tz.value=posixTz();say('tzmsg','From this phone. Press Save to keep it.')}}
+window.cur=s;marksel();if(s.tz=='UTC0'&&posixTz()!='UTC0'){tz.value=posixTz();say('tzmsg','From this phone. Press Save to keep it.')}}
 // Sends only what changed here, so a value changed elsewhere since the page loaded (a swipe
 // on the screen, say) is not put back.
 function save(){say('smsg','Saving...');const all={mr_host:host.value,mr_port:+port.value,
@@ -212,7 +216,7 @@ const char kSetupBody[] = R"HTML(<main class="wrap narrow"><h1>Set up your displ
 <section id=s2 class="card hide" style="margin-top:16px"><h2>Printer</h2><p class=lead>Tap your printer, or type its address.</p>
 <div id=dmsg class=msg></div><div id=list class=list></div>
 <button class=alt onclick=discover()>Search again</button>
-<div class=row><div><label for=host>Moonraker host</label><input id=host autocapitalize=off autocomplete=off></div>
+<div class=row><div><label for=host>Moonraker host</label><input id=host autocapitalize=off autocomplete=off oninput=marksel()></div>
 <div class=port><label for=port>Port</label><input id=port type=number value=7125 inputmode=numeric></div></div>
 <button onclick=finish()>Save and finish</button><div id=fmsg class=msg></div></section>
 </main>

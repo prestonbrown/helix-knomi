@@ -29,6 +29,9 @@
 #include "nvs.h"
 #include "lis2dw12.h"
 #include "setup_qr.h"
+#include "palette_store.h"
+#include "settings_store.h"
+#include "web_theme.h"
 #include "updater.h"
 #include "web_settings.h"
 
@@ -188,9 +191,10 @@ bool load_our_creds(wifi_config_t* sta) {
 // Self-contained (no shared CSS or scripts): safe mode serves this page and nothing else.
 const char kPage[] = R"HTML(<!doctype html><html><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>helix-knomi status</title><style>
-:root{--bg:#0c1013;--card:#151b1f;--line:#253037;--field:#1b2329;--fg:#e8eef2;--muted:#93a3ad;--accent:#1fbf8f}
+:root{--bg:#19191c;--card:#202023;--line:#36363c;--field:#27272b;--fg:#e8e8ec;--muted:#a3a3ab;
+--accent:#3a7cc8;--accent-ink:#ffffff;--err:#d94848;--top:#1d1d20;--alt:#353539;--sel:#1e2c3d;--r:14px}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-a{color:var(--accent)}.top{border-bottom:1px solid var(--line);background:#0f1417}
+a{color:var(--accent)}.top{border-bottom:1px solid var(--line);background:var(--top)}
 .top .in{max-width:1040px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .brand{font-weight:650;font-size:1.05em;margin-right:auto}.tabs{display:flex;gap:4px}
 .tabs a{color:var(--muted);text-decoration:none;padding:7px 12px;border-radius:999px;font-size:.92em}.tabs a.on{background:var(--field);color:var(--fg)}
@@ -200,14 +204,14 @@ a{color:var(--accent)}.top{border-bottom:1px solid var(--line);background:#0f141
 .card h2{margin:0 0 10px;font-size:.78em;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:600}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 16px}.kv b{color:var(--muted);font-weight:500}
 input,button{font:inherit;font-size:16px;width:100%;min-height:44px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);
-background:var(--field);color:inherit;margin:6px 0}button{background:var(--accent);color:#04110c;border:0;font-weight:650;cursor:pointer}
-button.alt{background:#24313a;color:var(--fg)}.msg{color:var(--muted);min-height:1.3em;margin:6px 0}
+background:var(--field);color:inherit;margin:6px 0}button{background:var(--accent);color:var(--accent-ink);border:0;font-weight:650;cursor:pointer}
+button.alt{background:var(--alt);color:var(--fg)}.msg{color:var(--muted);min-height:1.3em;margin:6px 0}
 .chk{display:flex;align-items:center;gap:10px;color:var(--muted)}.chk input{width:20px;min-height:20px;margin:0}
-details summary{cursor:pointer;color:var(--muted)}pre{white-space:pre-wrap;font-size:.75em;background:#0b0f12;padding:10px;border-radius:10px;overflow:auto}
-</style></head><body>
+details summary{cursor:pointer;color:var(--muted)}pre{white-space:pre-wrap;font-size:.75em;background:var(--bg);padding:10px;border-radius:10px;overflow:auto}
+</style><link rel=stylesheet href=/theme.css></head><body>
 <div class=top><div class=in><div class=brand style="display:flex;align-items:center;gap:10px"><svg width=30 height=30 viewBox="0 0 30 30" aria-hidden=true>
-<circle cx=15 cy=15 r=11 fill=none stroke="#24313a" stroke-width=4 /><path d="M15 4a11 11 0 1 1-10.5 14.3" fill=none
-stroke="#1fbf8f" stroke-width=4 stroke-linecap=round /></svg>helix-knomi</div><nav class=tabs><a href=/settings>Settings</a>
+<circle cx=15 cy=15 r=11 fill=none style="stroke:var(--alt)" stroke-width=4 /><path d="M15 4a11 11 0 1 1-10.5 14.3" fill=none
+style="stroke:var(--accent)" stroke-width=4 stroke-linecap=round /></svg>helix-knomi</div><nav class=tabs><a href=/settings>Settings</a>
 <a href=/setup>Setup</a><a href=/?status class=on>Status</a></nav></div></div>
 <main class=wrap><div class=grid>
 <section class=card><h2>This display</h2><div class=kv id=kv>Loading...</div></section>
@@ -235,8 +239,16 @@ fetch('/update',{method:'POST',body:x}).then(r=>r.text()).then(t=>p.textContent=
 const char kPortalPage[] = R"HTML(<!doctype html><html><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>helix-knomi setup</title>
 <meta http-equiv=refresh content="0;url=/setup"></head>
-<body style="font:16px system-ui;background:#101418;color:#e8eef2;padding:1em">
-<p>Opening setup... <a href=/setup style="color:#7fd8c0">tap here</a> if it doesn't open.</p></body></html>)HTML";
+<body style="font:16px system-ui;background:#19191c;color:#e8e8ec;padding:1em">
+<p>Opening setup... <a href=/setup style="color:#3a7cc8">tap here</a> if it doesn't open.</p></body></html>)HTML";
+
+// The pages' colors: HelixScreen's active theme when the unit follows it, else its default.
+esp_err_t get_theme_css(httpd_req_t* r) {
+    const std::optional<Palette> pal = settings_current().colors == "helixscreen" ? load_palette() : std::nullopt;
+    httpd_resp_set_type(r, "text/css");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-cache");
+    return httpd_resp_sendstr(r, web_theme_css(pal).c_str());
+}
 
 esp_err_t get_root(httpd_req_t* r) {
     // During setup the front door is the setup page. "/?status" still reaches this one.
@@ -468,6 +480,7 @@ void start_http() {
         {"/status", HTTP_GET, get_status, nullptr},
         {"/screenshot", HTTP_GET, get_screenshot, nullptr},
         {"/accel", HTTP_GET, get_accel, nullptr},
+        {"/theme.css", HTTP_GET, get_theme_css, nullptr},
         {"/update", HTTP_POST, post_update, nullptr},
         {"/wifi", HTTP_POST, post_wifi, nullptr},
         {"/api/restart", HTTP_POST, post_api_restart, nullptr},

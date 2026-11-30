@@ -28,6 +28,7 @@
 #include "cst816s.h"
 #include "discovery.h"
 #include "lis2dw12.h"
+#include "palette_store.h"
 #include "menu.h"
 #include "moonraker/latest_slot.h"
 #include "moonraker_ws.h"
@@ -48,29 +49,10 @@ namespace {
 
 constexpr const char* kTag = "app";
 constexpr const char* kNvsNs = "knomi";
-constexpr const char* kPaletteKey = "pal";
 constexpr const char* kDemoHost = "demo";
 
 // The last palette HelixScreen published, kept so a reboot while HelixScreen is off still
 // shows its colors.
-std::optional<Palette> load_palette() {
-    nvs_handle_t h;
-    if (nvs_open(kNvsNs, NVS_READONLY, &h) != ESP_OK) return std::nullopt;
-    Palette p;
-    size_t n = sizeof p;
-    const bool ok = nvs_get_blob(h, kPaletteKey, &p, &n) == ESP_OK && n == sizeof p;
-    nvs_close(h);
-    return ok ? std::optional<Palette>(p) : std::nullopt;
-}
-
-void save_palette(const std::optional<Palette>& p) {
-    nvs_handle_t h;
-    if (nvs_open(kNvsNs, NVS_READWRITE, &h) != ESP_OK) return;
-    if (p) nvs_set_blob(h, kPaletteKey, &*p, sizeof *p);
-    else nvs_erase_key(h, kPaletteKey);
-    nvs_commit(h);
-    nvs_close(h);
-}
 
 bool same_palette(const std::optional<Palette>& a, const std::optional<Palette>& b) {
     if (a.has_value() != b.has_value()) return false;
@@ -383,7 +365,7 @@ void ui_main(void* arg) {
         mr->start();
     }
 
-    std::optional<Palette> helix_palette = load_palette();
+    std::optional<Palette> helix_palette = hw::load_palette();
     std::string host_tz, live_tz = applied.tz;
     PrinterSnapshot latest;
     latest.host = applied.mr_host.empty() ? setup_hint() : applied.mr_host;
@@ -443,7 +425,7 @@ void ui_main(void* arg) {
         std::optional<Palette> incoming;
         if (palette_slot.take(incoming) && !same_palette(incoming, helix_palette)) {
             helix_palette = incoming;
-            save_palette(helix_palette);
+            hw::save_palette(helix_palette);
             ESP_LOGI(kTag, "HelixScreen palette %s", helix_palette ? "received" : "cleared");
         }
         if (applied.colors == "helixscreen" && helix_palette) m.palette = *helix_palette;
