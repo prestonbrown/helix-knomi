@@ -12,11 +12,6 @@ namespace knomi {
 
 namespace {
 
-constexpr uint32_t kBg = 0x0b0f12;
-constexpr uint32_t kRow = 0x1b232a;
-constexpr uint32_t kAccent = 0x1fbf8f;
-constexpr uint32_t kText = 0xe6ecee;
-constexpr uint32_t kMuted = 0x8c9a9f;
 constexpr int kRowW = 180;
 constexpr int kRowH = 38;
 
@@ -34,13 +29,13 @@ void Menu::build(lv_obj_t* parent) {
     root_ = lv_obj_create(parent);
     lv_obj_remove_style_all(root_);
     lv_obj_set_size(root_, 240, 240);
-    lv_obj_set_style_bg_color(root_, lv_color_hex(kBg), 0);
+    lv_obj_set_style_bg_color(root_, lv_color_hex(palette_.screen_bg), 0);
     lv_obj_set_style_bg_opa(root_, LV_OPA_COVER, 0);
     lv_obj_remove_flag(root_, LV_OBJ_FLAG_SCROLLABLE);
 
     title_ = lv_label_create(root_);
     lv_obj_set_style_text_font(title_, &font_bold_14, 0);
-    lv_obj_set_style_text_color(title_, lv_color_hex(kMuted), 0);
+    lv_obj_set_style_text_color(title_, lv_color_hex(mix_rgb(palette_.text, palette_.screen_bg, 0.4f)), 0);
     lv_obj_align(title_, LV_ALIGN_TOP_MID, 0, 22);
 
     // The list fills the widest part of the circle and scrolls; its top and bottom rows
@@ -76,6 +71,10 @@ void Menu::close() {
 }
 
 void Menu::set_rows(const char* title, std::vector<Row> rows) {
+    const Palette& p = palette_;
+    const uint32_t row_bg = mix_rgb(p.screen_bg, p.text, 0.12f);
+    lv_obj_set_style_bg_color(root_, lv_color_hex(p.screen_bg), 0);
+    lv_obj_set_style_text_color(title_, lv_color_hex(mix_rgb(p.text, p.screen_bg, 0.4f)), 0);
     lv_label_set_text(title_, title);
     lv_obj_clean(list_);
     rows_ = std::move(rows);
@@ -85,8 +84,8 @@ void Menu::set_rows(const char* title, std::vector<Row> rows) {
         lv_obj_set_size(r, kRowW, kRowH);
         lv_obj_set_style_radius(r, kRowH / 2, 0);
         lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(r, lv_color_hex(rows_[i].current ? kAccent : kRow), 0);
-        lv_obj_set_style_bg_color(r, lv_color_hex(0x2f3d47), LV_STATE_PRESSED);
+        lv_obj_set_style_bg_color(r, lv_color_hex(rows_[i].current ? p.primary : row_bg), 0);
+        lv_obj_set_style_bg_color(r, lv_color_hex(mix_rgb(p.screen_bg, p.text, 0.25f)), LV_STATE_PRESSED);
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(r, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
         lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE);
@@ -94,7 +93,7 @@ void Menu::set_rows(const char* title, std::vector<Row> rows) {
         lv_obj_set_user_data(r, reinterpret_cast<void*>(static_cast<uintptr_t>(i)));
         lv_obj_t* l = lv_label_create(r);
         lv_obj_set_style_text_font(l, &font_bold_18, 0);
-        lv_obj_set_style_text_color(l, lv_color_hex(rows_[i].current ? kBg : kText), 0);
+        lv_obj_set_style_text_color(l, lv_color_hex(rows_[i].current ? ink_on(p.primary) : p.text), 0);
         lv_obj_set_width(l, kRowW - 24);
         lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);

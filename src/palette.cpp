@@ -14,6 +14,11 @@ uint32_t mix_rgb(uint32_t a, uint32_t b, float t) {
     return ch(16) | ch(8) | ch(0);
 }
 
+uint32_t ink_on(uint32_t c) {
+    const float lum = (0.2126f * ((c >> 16) & 0xFF) + 0.7152f * ((c >> 8) & 0xFF) + 0.0722f * (c & 0xFF)) / 255.0f;
+    return lum > 0.55f ? 0x111113 : 0xFFFFFF;
+}
+
 uint32_t state_color(FaceState s, const Palette& p) {
     constexpr uint32_t kHeatOrange = 0xFF7A2E;
     switch (s) {

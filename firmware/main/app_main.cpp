@@ -474,6 +474,7 @@ void ui_main(void* arg) {
         }
         // The menu is for a printer at rest: anything starting closes it.
         if (menu.is_open() && m.state != FaceState::Idle && m.state != FaceState::Offline) menu.close();
+        menu.set_palette(m.palette);
         menu.tick(dt, g_touch.down);
         if (restart_at_us && now_us >= restart_at_us) hw::boot_guard_restart(0, hw::Restart::Planned);
         toast.tick(dt);

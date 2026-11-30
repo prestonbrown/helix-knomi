@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "lvgl.h"
+#include "palette.h"
 
 namespace knomi {
 
@@ -48,6 +49,8 @@ public:
     void open(MenuHost* host, Page page = Page::Main);
     void close();
     bool is_open() const { return host_ != nullptr; }
+    // Colors for the next page drawn: the same palette the faces use.
+    void set_palette(const Palette& p) { palette_ = p; }
     // Call every frame. `touching` is whether a finger is on the screen; the menu closes
     // after kIdleCloseS without one.
     void tick(float dt, bool touching);
@@ -66,6 +69,7 @@ private:
     static void on_click(lv_event_t* e);
 
     MenuHost* host_ = nullptr;
+    Palette palette_;
     Page page_ = Page::Main;
     lv_obj_t* root_ = nullptr;
     lv_obj_t* title_ = nullptr;

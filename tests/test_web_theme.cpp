@@ -50,3 +50,16 @@ TEST("cards, fields and borders step from the background toward the text") {
     CHECK(has(css, "--field:#171717"));  // 9%
     CHECK(has(css, "--line:#292929"));   // 16%
 }
+
+TEST("the built-in palette is HelixScreen's default theme") {
+    const Palette p;
+    CHECK(p.primary == 0x3A7CC8);
+    CHECK(p.screen_bg == 0x19191C);
+    CHECK(p.text == 0xE8E8EC);
+    CHECK(web_theme_css(p) == web_theme_css(std::nullopt));
+}
+
+TEST("ink_on picks dark text on light colors and white on dark ones") {
+    CHECK(ink_on(0xF5D76E) == 0x111113);
+    CHECK(ink_on(0x3A7CC8) == 0xFFFFFF);
+}
