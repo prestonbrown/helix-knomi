@@ -37,22 +37,59 @@ using Json = std::unique_ptr<cJSON, JsonDeleter>;
 
 const char kHead[] = R"HTML(<!doctype html><html><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>helix-knomi</title><style>
-body{font:16px system-ui,sans-serif;margin:0;padding:1em;max-width:30em;background:#101418;color:#e8eef2}
-h1{font-size:1.3em;margin:.2em 0 .6em}h2{font-size:1.05em;margin:1.4em 0 .4em;color:#7fd8c0}
-label{display:block;margin:.7em 0 .15em;font-size:.9em;color:#9fb0ba}
-input,select,button{font:inherit;box-sizing:border-box;width:100%;padding:.55em;border-radius:6px;
-border:1px solid #394650;background:#1b232a;color:inherit}
-input[type=range]{padding:0}button{background:#1fbf8f;color:#04110c;border:0;margin-top:1em;font-weight:600}
-button.alt{background:#2b3842;color:inherit}a{color:#7fd8c0}.row{display:flex;gap:.6em}
-.row>*{flex:1}.row>.port{flex:0 0 6em}.msg{min-height:1.4em;margin:.6em 0;color:#9fb0ba}
-.err{color:#ff7a7a}.chk{display:flex;align-items:center;gap:.5em;margin:.2em 0 .6em;color:#9fb0ba}
-.chk input{width:auto;margin:0}.pick{padding:.5em;border:1px solid #394650;border-radius:6px;margin:.3em 0;cursor:pointer}
-.pick.sel{border-color:#1fbf8f;background:#163028}
-.pick small{color:#9fb0ba;display:block}.hide{display:none}
-.bar{height:.6em;background:#1b232a;border-radius:4px;overflow:hidden;margin:.6em 0}
-.bar>div{height:100%;width:0;background:#1fbf8f;transition:width .3s}
-pre.notes{white-space:pre-wrap;background:#1b232a;padding:.6em;border-radius:6px;max-height:12em;overflow:auto;font:inherit;font-size:.9em}
+:root{--bg:#0c1013;--card:#151b1f;--line:#253037;--field:#1b2329;--fg:#e8eef2;--muted:#93a3ad;
+--accent:#1fbf8f;--accent-ink:#04110c;--err:#ff7a7a;--r:14px}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--accent)}
+.top{border-bottom:1px solid var(--line);background:#0f1417}
+.top .in{max-width:1040px;margin:0 auto;padding:12px max(16px,env(safe-area-inset-left));display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;font-weight:650;font-size:1.05em;margin-right:auto}
+.brand small{display:block;font-weight:400;color:var(--muted);font-size:.78em}
+.tabs{display:flex;gap:4px}.tabs a{color:var(--muted);text-decoration:none;padding:7px 12px;border-radius:999px;font-size:.92em}
+.tabs a.on{background:var(--field);color:var(--fg)}.tabs a:hover{color:var(--fg)}
+.wrap{max-width:1040px;margin:0 auto;padding:18px max(16px,env(safe-area-inset-left)) 96px}
+.wrap.narrow{max-width:560px}
+.grid{display:grid;gap:16px;grid-template-columns:1fr}
+@media(min-width:780px){.grid{grid-template-columns:1fr 1fr}.span{grid-column:1/-1}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px 18px 20px}
+.card h2{margin:0 0 4px;font-size:.78em;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.card .lead{margin:0 0 12px;color:var(--muted);font-size:.92em}
+h1{font-size:1.4em;margin:6px 0 16px}
+label{display:block;margin:14px 0 6px;font-size:.9em;color:var(--muted)}
+input,select,button{font:inherit;font-size:16px;width:100%;min-height:44px;padding:10px 12px;border-radius:10px;
+border:1px solid var(--line);background:var(--field);color:inherit}
+input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}
+input[type=range]{padding:0;min-height:32px;accent-color:var(--accent);background:none;border:0}
+button{background:var(--accent);color:var(--accent-ink);border:0;font-weight:650;cursor:pointer;margin-top:14px}
+button.alt{background:#24313a;color:var(--fg)}button:disabled{opacity:.5;cursor:default}
+button:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+.row{display:flex;gap:10px}.row>*{flex:1;min-width:0}.row>.port{flex:0 0 7.5em}
+.msg{min-height:1.4em;margin:10px 0 0;color:var(--muted);font-size:.92em}.err{color:var(--err)}
+.chk{display:flex;align-items:center;gap:10px;margin:10px 0 0;color:var(--muted)}
+.chk input{width:20px;min-height:20px;margin:0;accent-color:var(--accent)}
+.pick{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 14px;border:1px solid var(--line);
+border-radius:10px;margin:8px 0;cursor:pointer;background:var(--field)}
+.pick:hover{border-color:#3a4a54}.pick small{color:var(--muted);font-size:.85em;white-space:nowrap}
+.pick.sel{border-color:var(--accent);background:#14302a}
+.list{max-height:320px;overflow:auto}
+.val{float:right;color:var(--fg);font-variant-numeric:tabular-nums}
+.hide{display:none}
+.bar{height:8px;background:var(--field);border-radius:4px;overflow:hidden;margin:12px 0}
+.bar>div{height:100%;width:0;background:var(--accent);transition:width .3s}
+pre.notes{white-space:pre-wrap;background:var(--field);padding:10px 12px;border-radius:10px;max-height:12em;overflow:auto;font:inherit;font-size:.9em;margin:12px 0 0}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:4px 0 0}.kv b{color:var(--muted);font-weight:500}
+.savebar{position:fixed;left:0;right:0;bottom:0;background:rgba(15,20,23,.94);border-top:1px solid var(--line);
+backdrop-filter:blur(6px);padding:10px max(16px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-bottom))}
+.savebar .in{max-width:1040px;margin:0 auto;display:flex;align-items:center;gap:14px}
+.savebar button{margin:0;width:auto;padding:10px 28px}.savebar .msg{margin:0;flex:1}
+.steps{display:flex;gap:8px;margin:0 0 14px;color:var(--muted);font-size:.9em}
+.steps span{padding:4px 10px;border-radius:999px;background:var(--field)}.steps span.on{background:var(--accent);color:var(--accent-ink)}
 </style></head><body>
+<div class=top><div class=in><div class=brand><svg width=30 height=30 viewBox="0 0 30 30" aria-hidden=true>
+<circle cx=15 cy=15 r=11 fill=none stroke="#24313a" stroke-width=4 /><path d="M15 4a11 11 0 1 1-10.5 14.3" fill=none
+stroke="#1fbf8f" stroke-width=4 stroke-linecap=round /></svg><div>helix-knomi<small id=devname>&nbsp;</small></div></div>
+<nav class=tabs><a href=/settings id=t-settings>Settings</a><a href=/setup id=t-setup>Setup</a><a href=/?status>Status</a></nav></div></div>
 )HTML";
 
 // Shared by both pages: a tiny fetch helper and the printer picker.
@@ -82,14 +119,16 @@ const min=w.getUTCHours()*60+w.getUTCMinutes();
 return ',M'+mon+'.'+(day+7>dim?5:Math.ceil(day/7))+'.'+w.getUTCDay()+(min==120?'':'/'+hm(min))};
 return tz+nm(off(jan)==dst?jan:jul,'DST')+(dst-std==60?'':po(dst))+rule(into,std)+rule(outof,dst)}
 /*tz-end*/
+// Marks the current tab and names the unit in the header.
+function t(id){const e=$('t-'+id);if(e)e.className='on';api('/api/wifi/state').then(s=>{devname.textContent=s.ap_name+(s.ip?' \u00b7 '+s.ip:'')}).catch(()=>{})}
 function esc(t){const d=document.createElement('div');d.textContent=t;return d.innerHTML}
 function discover(){window.dpicked=0;say('dmsg','Looking for printers...');dpoll('?scan=1')}
 function dpoll(q){if(window.dpicked&&!q)return;api('/api/discover'+(q||'')).then(d=>{if(window.dpicked&&!q)return;const a=d.printers;
 const pct=d.total?Math.round(100*d.probed/d.total):0;
 say('dmsg',d.scanning?'Looking for printers... '+pct+'%'+(a.length?' Tap one to use it:':''):
 a.length?'Tap one to use it:':'None found. Enter the address below.');
-$('list').innerHTML=a.map((p,i)=>'<div class=pick onclick="pick('+i+')">'+esc(p.name)+
-'<small>'+esc(p.host)+':'+p.port+'</small></div>').join('');window.found=a;
+$('list').innerHTML=a.map((p,i)=>'<div class=pick onclick="pick('+i+')"><span>'+esc(p.name)+
+'</span><small>'+esc(p.host)+(p.port==7125?'':':'+p.port)+'</small></div>').join('');window.found=a;
 window.derr=0;if(d.scanning)setTimeout(dpoll,1500)}).catch(()=>{if(++window.derr>5)
 return say('dmsg','Search failed. Enter the address below.',1);setTimeout(()=>dpoll(q),2000)})}
 // A tap is the user's choice: stop the search and the polling, and mark the row.
@@ -99,39 +138,38 @@ say('dmsg',p.name+' selected.')}
 </script>
 )HTML";
 
-const char kSettingsBody[] = R"HTML(<h1>helix-knomi settings</h1>
-<p><a href=/?status>Status and firmware update</a> &middot; <a href=/setup>WiFi setup</a></p>
-<h2>Printer</h2><div id=dmsg class=msg></div><div id=list></div>
+const char kSettingsBody[] = R"HTML(<main class=wrap><div class=grid>
+<section class=card><h2>Printer</h2><p class=lead>The Moonraker this display follows.</p>
+<div id=dmsg class=msg></div><div id=list class=list></div>
 <button class=alt onclick=discover()>Search for printers</button>
-<div class=row><div><label for=host>Moonraker host</label><input id=host autocapitalize=off></div>
-<div class=port><label for=port>Port</label><input id=port type=number min=1 max=65535></div></div>
-<h2>Look</h2>
-<label for=face>Face</label><select id=face><option>comet<option>slosh</select>
-<label for=colors>Colors</label><input id=colors list=cl autocapitalize=off><datalist id=cl>
-<option>helixscreen</datalist>
-<label for=bright>Brightness <span id=bv></span>%</label>
-<input id=bright type=range min=5 max=100 oninput="bv.textContent=this.value">
-<h2>Idle and done</h2>
-<label for=saver>Screensaver (rotate, or one by name)</label><input id=saver list=sl autocapitalize=off>
-<datalist id=sl><option>rotate</datalist>
-<label for=hold>Keep the finished-print display for (minutes)</label>
-<input id=hold type=number min=1 max=720>
-<label for=tz>Time zone (POSIX TZ)</label><input id=tz list=tzl autocapitalize=off>
-<button class=alt type=button onclick="tz.value=posixTz();say('tzmsg','From this phone. Press Save to keep it.')">Use this phone's time zone</button>
-<div id=tzmsg class=msg></div>
+<div class=row><div><label for=host>Moonraker host</label><input id=host autocapitalize=off autocomplete=off></div>
+<div class=port><label for=port>Port</label><input id=port type=number min=1 max=65535 inputmode=numeric></div></div></section>
+<section class=card><h2>Display</h2><p class=lead>How the round screen looks.</p>
+<label for=face>Face</label><select id=face><option value=comet>Comet (progress ring)<option value=slosh>Slosh (liquid)</select>
+<label for=colors>Colors</label><select id=colors><option value=helixscreen>Match HelixScreen's theme<option value=default>Built-in colors</select>
+<label for=bright>Brightness <span class=val><span id=bv></span>%</span></label>
+<input id=bright type=range min=5 max=100 oninput="bv.textContent=this.value"></section>
+<section class=card><h2>Idle and clock</h2><p class=lead>What it shows while the printer rests.</p>
+<label for=saver>Screensaver</label><select id=saver><option value=rotate>Rotate through all<option value=fireflies>Fireflies
+<option value=starfield>Starfield<option value=analog>Analog clock<option value=orbits>Orbits</select>
+<label for=hold>Keep the finished-print screen for (minutes)</label><input id=hold type=number min=1 max=720 inputmode=numeric>
+<label for=tz>Time zone</label><input id=tz list=tzl autocapitalize=off autocomplete=off>
 <datalist id=tzl><option>UTC0<option>EST5EDT,M3.2.0,M11.1.0<option>CST6CDT,M3.2.0,M11.1.0
 <option>MST7MDT,M3.2.0,M11.1.0<option>PST8PDT,M3.2.0,M11.1.0<option>GMT0BST,M3.5.0/1,M10.5.0
 <option>CET-1CEST,M3.5.0,M10.5.0/3<option>AEST-10AEDT,M10.1.0,M4.1.0/3</datalist>
-<button onclick=save()>Save</button><div id=smsg class=msg></div>
-<h2>Firmware update</h2>
-<div>Running <b id=uc>?</b> &middot; latest <b id=ul>not checked</b></div>
-<label for=chan>Update channel</label><select id=chan onchange=uchannel()><option>stable<option>beta</select>
+<button class=alt type=button onclick="tz.value=posixTz();say('tzmsg','From this device. Save to keep it.')">Use this device's time zone</button>
+<div id=tzmsg class=msg></div></section>
+<section class=card><h2>Firmware</h2><p class=lead>Updates install only when you choose, never during a print.</p>
+<div class=kv><b>Running</b><span id=uc>?</span><b>Latest</b><span id=ul>not checked</span></div>
+<label for=chan>Update channel</label><select id=chan onchange=uchannel()><option value=stable>Stable<option value=beta>Beta</select>
 <pre id=un class="notes hide"></pre>
 <div id=ubar class="bar hide"><div id=ubf></div></div><div id=umsg class=msg></div>
 <button id=ucheckb class=alt onclick=ucheck()>Check for updates</button>
-<button id=uinstb class=hide onclick=uinstall()>Install</button>
+<button id=uinstb class=hide onclick=uinstall()>Install</button></section>
+</div></main>
+<div class=savebar><div class=in><div id=smsg class=msg>Changes apply when you save.</div><button onclick=save()>Save</button></div></div>
 <script>
-function fill(s){host.value=s.mr_host;port.value=s.mr_port;face.value=s.face;colors.value=s.colors;
+function fill(s){host.value=s.mr_host;port.value=s.mr_port;face.value=s.face;colors.value=s.colors=='helixscreen'?'helixscreen':'default';
 bright.value=s.brightness;bv.textContent=s.brightness;saver.value=s.saver;hold.value=s.done_hold_min;tz.value=s.tz;chan.value=s.channel;
 window.cur=s;if(s.tz=='UTC0'&&posixTz()!='UTC0'){tz.value=posixTz();say('tzmsg','From this phone. Press Save to keep it.')}}
 // Sends only what changed here, so a value changed elsewhere since the page loaded (a swipe
@@ -159,27 +197,30 @@ function ucheck(){say('umsg','Checking...');api('/api/update/check',{}).then(u=>
 function uinstall(){if(!confirm('Install '+ul.textContent+' now? The unit restarts.'))return;
 api('/api/update/install',{}).then(u=>{if(u.error)say('umsg',u.error,1);else{window.restarting=0;uref()}})}
 function uchannel(){api('/api/settings',{channel:chan.value}).then(s=>{if(s.error)say('umsg',s.error,1);else ucheck()})}
-api('/api/settings').then(fill);discover();uref();
+t('settings');api('/api/settings').then(fill);discover();uref();
 </script></body></html>
 )HTML";
 
-const char kSetupBody[] = R"HTML(<h1>helix-knomi setup</h1>
-<div id=s1><h2>1. WiFi</h2><div id=wmsg class=msg>Scanning...</div><div id=nets></div>
-<label for=ssid>Network name</label><input id=ssid autocapitalize=off>
+const char kSetupBody[] = R"HTML(<main class="wrap narrow"><h1>Set up your display</h1>
+<div class=steps><span id=st1 class=on>1 &middot; WiFi</span><span id=st2>2 &middot; Printer</span></div>
+<section id=s1 class=card><h2>WiFi</h2><p class=lead>Pick the network your printer is on.</p>
+<div id=wmsg class=msg>Scanning...</div><div id=nets class=list></div>
+<label for=ssid>Network name</label><input id=ssid autocapitalize=off autocomplete=off>
 <label for=pass>Password</label><input id=pass type=password autocapitalize=off autocomplete=off>
 <label class=chk><input type=checkbox onclick="pass.type=this.checked?'text':'password'">Show password</label>
-<button onclick=join()>Connect</button></div>
-<div id=s2 class=hide><h2>2. Printer</h2><div id=dmsg class=msg></div><div id=list></div>
+<button onclick=join()>Connect</button></section>
+<section id=s2 class="card hide" style="margin-top:16px"><h2>Printer</h2><p class=lead>Tap your printer, or type its address.</p>
+<div id=dmsg class=msg></div><div id=list class=list></div>
 <button class=alt onclick=discover()>Search again</button>
-<div class=row><div><label for=host>Moonraker host</label><input id=host autocapitalize=off></div>
-<div class=port><label for=port>Port</label><input id=port type=number value=7125></div></div>
-<button onclick=finish()>Save and finish</button><div id=fmsg class=msg></div></div>
-<p><a href=/settings>All settings</a> &middot; <a href=/?status>Firmware update</a></p>
+<div class=row><div><label for=host>Moonraker host</label><input id=host autocapitalize=off autocomplete=off></div>
+<div class=port><label for=port>Port</label><input id=port type=number value=7125 inputmode=numeric></div></div>
+<button onclick=finish()>Save and finish</button><div id=fmsg class=msg></div></section>
+</main>
 <script>
 function scan(){say('wmsg','Scanning...');api('/api/wifi/scan').then(a=>{
 say('wmsg',a.length?'Tap your network:':'No networks found.');
-$('nets').innerHTML=a.map((n,i)=>'<div class=pick onclick="ssid.value=window.nets['+i+'].ssid">'+
-esc(n.ssid)+'<small>'+n.rssi+' dBm'+(n.secure?' &middot; secured':'')+'</small></div>').join('');
+$('nets').innerHTML=a.map((n,i)=>'<div class=pick onclick="ssid.value=window.nets['+i+'].ssid;pass.focus()"><span>'+
+esc(n.ssid)+'</span><small>'+(n.rssi>-60?'strong':n.rssi>-72?'good':'weak')+(n.secure?' &middot; secured':' &middot; open')+'</small></div>').join('');
 window.nets=a}).catch(()=>say('wmsg','Scan failed. Type the name below.',1))}
 function join(){if(!ssid.value)return say('wmsg','Enter the network name.',1);
 say('wmsg','Connecting...');api('/api/wifi/join',{ssid:ssid.value,pass:pass.value}).then(r=>{
@@ -187,7 +228,7 @@ if(r.error)return say('wmsg',r.error,1);
 if(r.restarting)return say('wmsg','Saved. The unit is restarting; reconnect your phone to your WiFi and open http://'+window.apname+'.local');
 poll(0)})}
 function poll(n){api('/api/wifi/state').then(s=>{
-if(s.join=='ok'){say('wmsg','Connected ('+s.ip+').');$('s2').className='';discover();return}
+if(s.join=='ok'){say('wmsg','Connected ('+s.ip+').');step2();discover();return}
 if(s.join=='failed'||n>25)return say('wmsg','Could not connect. Check the name and password.',1);
 setTimeout(()=>poll(n+1),1000)}).catch(()=>{if(n>25)return say('wmsg','Lost the unit. Rejoin its access point and reload.',1);
 setTimeout(()=>poll(n+1),1000)})}
@@ -195,7 +236,8 @@ function finish(){say('fmsg','Saving...');api('/api/settings',{mr_host:host.valu
 .then(s=>{if(s.error)return say('fmsg',s.error,1);return api('/api/restart',{}).then(()=>say('fmsg',
 'Done. The unit is restarting. Reconnect your phone to your WiFi; settings are at http://'+
 window.apname+'.local'))})}
-api('/api/wifi/state').then(s=>{window.apname=s.ap_name;if(s.join=='ok'&&s.ap){$('s2').className='';discover()}});
+function step2(){$('s2').classList.remove('hide');st1.className='';st2.className='on'}
+t('setup');api('/api/wifi/state').then(s=>{window.apname=s.ap_name;if(s.join=='ok'&&s.ap){step2();discover()}});
 scan();
 </script></body></html>
 )HTML";

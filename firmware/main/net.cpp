@@ -187,30 +187,39 @@ bool load_our_creds(wifi_config_t* sta) {
 
 // Self-contained (no shared CSS or scripts): safe mode serves this page and nothing else.
 const char kPage[] = R"HTML(<!doctype html><html><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width,initial-scale=1"><title>helix-knomi</title><style>
-body{font:16px system-ui,sans-serif;margin:0;padding:1em;max-width:30em;background:#101418;color:#e8eef2}
-h1{font-size:1.3em;margin:.2em 0 .5em}h2{font-size:1.05em;margin:1.4em 0 .4em;color:#7fd8c0}a{color:#7fd8c0}
-.nav{display:flex;gap:1.2em;margin-bottom:.8em}
-.card{background:#161d22;border:1px solid #26323a;border-radius:10px;padding:.9em 1em;margin:.6em 0}
-.kv{display:grid;grid-template-columns:auto 1fr;gap:.35em 1em}.kv b{color:#9fb0ba;font-weight:500}
-input,button{font:inherit;box-sizing:border-box;width:100%;padding:.6em;border-radius:6px;
-border:1px solid #394650;background:#1b232a;color:inherit;margin:.3em 0}
-button{background:#1fbf8f;color:#04110c;border:0;font-weight:600}button.alt{background:#2b3842;color:inherit}
-.msg{color:#9fb0ba;min-height:1.3em;margin:.3em 0}
-.chk{display:flex;align-items:center;gap:.5em;margin:.2em 0 .5em;color:#9fb0ba}.chk input{width:auto;margin:0}details{margin:1em 0}summary{cursor:pointer;color:#9fb0ba}
-pre{white-space:pre-wrap;font-size:.72em;background:#0b0f12;padding:.6em;border-radius:6px;overflow:auto}
+<meta name=viewport content="width=device-width,initial-scale=1"><title>helix-knomi status</title><style>
+:root{--bg:#0c1013;--card:#151b1f;--line:#253037;--field:#1b2329;--fg:#e8eef2;--muted:#93a3ad;--accent:#1fbf8f}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--accent)}.top{border-bottom:1px solid var(--line);background:#0f1417}
+.top .in{max-width:1040px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{font-weight:650;font-size:1.05em;margin-right:auto}.tabs{display:flex;gap:4px}
+.tabs a{color:var(--muted);text-decoration:none;padding:7px 12px;border-radius:999px;font-size:.92em}.tabs a.on{background:var(--field);color:var(--fg)}
+.wrap{max-width:1040px;margin:0 auto;padding:18px 16px 40px}.grid{display:grid;gap:16px}
+@media(min-width:780px){.grid{grid-template-columns:1fr 1fr}.span{grid-column:1/-1}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.card h2{margin:0 0 10px;font-size:.78em;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 16px}.kv b{color:var(--muted);font-weight:500}
+input,button{font:inherit;font-size:16px;width:100%;min-height:44px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);
+background:var(--field);color:inherit;margin:6px 0}button{background:var(--accent);color:#04110c;border:0;font-weight:650;cursor:pointer}
+button.alt{background:#24313a;color:var(--fg)}.msg{color:var(--muted);min-height:1.3em;margin:6px 0}
+.chk{display:flex;align-items:center;gap:10px;color:var(--muted)}.chk input{width:20px;min-height:20px;margin:0}
+details summary{cursor:pointer;color:var(--muted)}pre{white-space:pre-wrap;font-size:.75em;background:#0b0f12;padding:10px;border-radius:10px;overflow:auto}
 </style></head><body>
-<h1>helix-knomi</h1>
-<div class=nav><a href=/settings>Settings</a><a href=/setup>WiFi and printer setup</a></div>
-<div class=card><div class=kv id=kv>Loading...</div></div>
-<h2>Firmware</h2><div class=card>
-<input type=file id=f accept=.bin><button onclick=up()>Install this file</button><div id=p class=msg></div>
-<button class=alt onclick="fetch('/api/restart',{method:'POST'}).then(()=>p.textContent='Restarting.')">Restart</button></div>
-<details><summary>Change WiFi</summary><div class=card><form method=post action=/wifi>
+<div class=top><div class=in><div class=brand style="display:flex;align-items:center;gap:10px"><svg width=30 height=30 viewBox="0 0 30 30" aria-hidden=true>
+<circle cx=15 cy=15 r=11 fill=none stroke="#24313a" stroke-width=4 /><path d="M15 4a11 11 0 1 1-10.5 14.3" fill=none
+stroke="#1fbf8f" stroke-width=4 stroke-linecap=round /></svg>helix-knomi</div><nav class=tabs><a href=/settings>Settings</a>
+<a href=/setup>Setup</a><a href=/?status class=on>Status</a></nav></div></div>
+<main class=wrap><div class=grid>
+<section class=card><h2>This display</h2><div class=kv id=kv>Loading...</div></section>
+<section class=card><h2>Install a firmware file</h2><input type=file id=f accept=.bin>
+<button onclick=up()>Install this file</button><div id=p class=msg></div>
+<button class=alt onclick="fetch('/api/restart',{method:'POST'}).then(()=>p.textContent='Restarting.')">Restart</button></section>
+<section class="card span"><details><summary>Change WiFi</summary><form method=post action=/wifi>
 <input name=ssid placeholder="Network name" autocapitalize=off><input name=pass id=wp type=password placeholder=Password autocapitalize=off>
 <label class=chk><input type=checkbox onclick="wp.type=this.checked?'text':'password'">Show password</label>
-<button>Save and restart</button></form></div></details>
-<details><summary>Diagnostics</summary><pre id=s></pre></details>
+<button>Save and restart</button></form></details></section>
+<section class="card span"><details><summary>Diagnostics</summary><pre id=s></pre></details></section>
+</div></main>
 <script>
 const names={firmware:'Firmware',partition:'Slot',network:'Network',uptime:'Running for',reset:'Last restart'};
 function dur(t){t=parseInt(t);const h=Math.floor(t/3600),m=Math.floor(t%3600/60);return h?h+'h '+m+'m':m+'m '+t%60+'s'}
