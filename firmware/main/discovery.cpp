@@ -47,6 +47,7 @@ std::mutex g_mu;
 DiscoveryState g_state;
 int64_t g_last_end_us = 0;
 TaskHandle_t g_task = nullptr;
+std::atomic<bool> g_cancel{false};  // discovery_cancel(): end the current scan early
 
 void add_or_update(const Printer& p) {
     std::lock_guard<std::mutex> l(g_mu);
@@ -135,9 +136,9 @@ std::vector<std::string> sweep(uint32_t ip, uint32_t mask) {
     uint32_t next = 1;
     unsigned probed = 0, connected = 0, refused = 0, expired = 0, starved = 0;
     const int64_t t0 = esp_timer_get_time();
-    while (next < span || !live.empty()) {
+    while ((next < span && !g_cancel) || !live.empty()) {
         // Fill the window. A failed socket() leaves `next` where it is, so the address waits.
-        while (next < span && static_cast<int>(live.size()) < kWindow) {
+        while (next < span && !g_cancel && static_cast<int>(live.size()) < kWindow) {
             const uint32_t a = net | next;
             if (a == ip) {
                 next++;
@@ -256,6 +257,7 @@ void scan() {
     const std::string self = ip_string(ntohl(info.ip.addr));
     mdns_pass(self);
     for (const std::string& host : sweep(ntohl(info.ip.addr), ntohl(info.netmask.addr))) {
+        if (g_cancel) break;
         Printer p;
         p.host = host;
         p.hostname = moonraker_hostname(host, kMoonrakerPort);
@@ -294,7 +296,8 @@ void task(void*) {
             std::lock_guard<std::mutex> l(g_mu);
             g_state.scanning = true;
         }
-        for (int i = 0; i < passes; i++) scan();
+        g_cancel = false;
+        for (int i = 0; i < passes && !g_cancel; i++) scan();
         ulTaskNotifyTake(pdTRUE, 0);  // a request made during these passes is answered by them
         std::lock_guard<std::mutex> l(g_mu);
         g_state.scanning = false;
@@ -322,6 +325,8 @@ void discovery_request() {
     }
     xTaskNotifyGive(g_task);
 }
+
+void discovery_cancel() { g_cancel = true; }
 
 DiscoveryState discovery_state() {
     std::lock_guard<std::mutex> l(g_mu);

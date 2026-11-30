@@ -70,6 +70,11 @@ differ from CI's.
 - **Network budget.** lwIP has 20 sockets shared by the web server (a phone opens several), the
   Moonraker websocket, captive DNS, the updater and discovery, and a 10-entry ARP table. Keep
   discovery's probe window small.
+- **The setup network lives at 4.3.2.1 (`kSetupIp`), never a private range.** Current Android
+  skips its captive-portal check when `connectivitycheck.gstatic.com` resolves to a private
+  address and reports "no internet" instead of a sign-in page (AOSP NetworkMonitor). Unknown
+  paths answer `302` to an absolute `http://4.3.2.1/setup` with a non-empty body. DHCP option 114
+  is useless without https, so it isn't sent.
 - **The panel cannot be read back.** `/screenshot` serves a copy of the last whole frame; use it
   (and the simulator) to see the screen.
 

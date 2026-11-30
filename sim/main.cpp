@@ -10,7 +10,8 @@
 //   --saver NAME picks the Idle screensaver: rotate (default), fireflies, starfield, analog, orbits
 //   --rotate-every S  seconds per screensaver in rotate mode (600 by default)
 //   --frames          with --still, write every frame instead of the last one
-//   --setup ap|sta    the setup QR code on the Offline screen: setup network, or settings page
+//   --setup MODE      the setup QR code on the Offline screen: ap (join the setup network),
+//                     phone (a phone has joined: open the setup page) or sta (settings page)
 //   --menu PAGE       open the on-screen menu: main, printer, face, saver or brightness
 #include <chrono>
 #include <cmath>
@@ -123,8 +124,8 @@ int main(int argc, char** argv) {
     const float progress = std::strtof(arg(argc, argv, "--progress", "0.47"), nullptr);
     const float fps = 30.0f;
     const bool all_frames = flag(argc, argv, "--frames");
-    const char* setup_mode = arg(argc, argv, "--setup", nullptr);
-    const char* menu_page = arg(argc, argv, "--menu", nullptr);  // "ap" or "sta": the no-printer QR code
+    const char* setup_mode = arg(argc, argv, "--setup", nullptr);  // ap, phone or sta: the no-printer QR code
+    const char* menu_page = arg(argc, argv, "--menu", nullptr);
     const float clock_start_s = clock_seconds();
 
     lv_init();
@@ -191,6 +192,7 @@ int main(int argc, char** argv) {
         m.clock_s = std::fmod(clock_start_s + t, 86400.0f);
         if (setup_mode && !std::strcmp(setup_mode, "ap")) m.setup = setup_guide("helix-knomi-d0dc", "");
         if (setup_mode && !std::strcmp(setup_mode, "sta")) m.setup = setup_guide("", "192.168.1.50");
+        if (setup_mode && !std::strcmp(setup_mode, "phone")) m.setup = setup_guide("helix-knomi-d0dc", "", true);
         face->accel(sim::toolhead_ax(t), 0.0f);
         face->tick(m, dt);
         menu.tick(dt, true);

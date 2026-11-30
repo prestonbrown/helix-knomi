@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "net.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -23,9 +24,11 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lwip/sockets.h"
 #include "mdns.h"
 #include "nvs.h"
 #include "lis2dw12.h"
+#include "setup_qr.h"
 #include "updater.h"
 #include "web_settings.h"
 
@@ -44,9 +47,11 @@ std::string g_ap_name;
 std::string g_report;
 int g_sta_failures = 0;
 bool g_ap_mode = false;
+std::atomic<int> g_ap_clients{0};
 bool g_safe_mode = false;
 // Setup-flow join attempt made while the access point is up: "idle", "joining", "failed", "ok".
 std::string g_join = "idle";
+std::string g_join_ssid;  // the network the setup page is joining
 std::string g_sta_ip;
 
 void set_status(const std::string& s) {
@@ -76,17 +81,24 @@ void schedule_station_retry() {
 }
 
 void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
+    if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STACONNECTED) {
+        g_ap_clients++;
+        ESP_LOGI(kTag, "a device joined the setup network");
+    }
+    if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STADISCONNECTED && g_ap_clients > 0) g_ap_clients--;
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         if (g_ap_mode) {
-            // net_join() disconnects an attempt still in flight before starting the next;
-            // that leave is not the new attempt failing.
+            // net_join() disconnects an attempt still in flight before starting the next. That
+            // leave, and the late failure of an attempt at a different network (the old
+            // credentials), are not the new join failing.
             const auto* dis = static_cast<wifi_event_sta_disconnected_t*>(data);
             if (dis && dis->reason == WIFI_REASON_ASSOC_LEAVE) return;
             std::lock_guard<std::mutex> l(g_mu);
             g_sta_ip.clear();
-            if (g_join == "joining") g_join = "failed";
+            const std::string ssid = dis ? std::string(reinterpret_cast<const char*>(dis->ssid), dis->ssid_len) : "";
+            if (g_join == "joining" && ssid == g_join_ssid) g_join = "failed";
             if (g_join == "idle") schedule_station_retry();
             return;
         }
@@ -106,7 +118,7 @@ void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
         {
             std::lock_guard<std::mutex> l(g_mu);
             g_sta_ip = ip;
-            if (g_join == "joining") g_join = "ok";
+            if (g_join == "joining" || g_join == "failed") g_join = "ok";  // an address means it worked
             setup_idle = g_join == "idle";
         }
         if (g_ap_mode && g_had_creds && setup_idle) {
@@ -120,24 +132,28 @@ void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
     }
 }
 
-// Tells joining phones where setup is, two ways: DHCP option 114 (RFC 8910) names the
-// captive-portal API (RFC 8908, served at /captive), which Android 11+ and iOS 14+ read to
-// open the setup page directly; and this unit as the DNS server, so the older "does
-// example.com load" checks land on the redirect to /setup. Safe mode serves neither page.
+// Puts the setup access point at kSetupIp (see setup_qr.h for why it is not a private
+// address) and hands joining devices that address as both gateway and DNS server, so every
+// name they look up lands on the captive DNS and every web request on the redirect to /setup.
+// The DHCP server only sends the gateway option while the interface's gateway is set.
 void announce_portal() {
     if (g_safe_mode) return;
     esp_netif_t* nif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
     if (!nif) return;
-    static char uri[] = "http://192.168.4.1/captive";
     esp_netif_dhcps_stop(nif);
-    esp_netif_dhcps_option(nif, ESP_NETIF_OP_SET, ESP_NETIF_CAPTIVEPORTAL_URI, uri, sizeof uri - 1);
-    dhcps_offer_t offer = OFFER_DNS;
-    esp_netif_dhcps_option(nif, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof offer);
+    esp_netif_ip_info_t ip = {};
+    ip.ip.addr = htonl(kSetupIpHostOrder);
+    ip.gw.addr = htonl(kSetupIpHostOrder);
+    ip.netmask.addr = htonl(0xFFFFFF00u);
+    esp_netif_set_ip_info(nif, &ip);
     esp_netif_dns_info_t dns = {};
     dns.ip.type = ESP_IPADDR_TYPE_V4;
-    dns.ip.u_addr.ip4.addr = ESP_IP4TOADDR(192, 168, 4, 1);
+    dns.ip.u_addr.ip4.addr = htonl(kSetupIpHostOrder);
     esp_netif_set_dns_info(nif, ESP_NETIF_DNS_MAIN, &dns);
-    if (esp_netif_dhcps_start(nif) != ESP_OK) ESP_LOGW(kTag, "DHCP server restart failed");
+    dhcps_offer_t offer = OFFER_DNS;
+    esp_netif_dhcps_option(nif, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof offer);
+    const esp_err_t dr = esp_netif_dhcps_start(nif);
+    if (dr != ESP_OK) ESP_LOGW(kTag, "DHCP server restart failed: %s", esp_err_to_name(dr));
 }
 
 void start_ap() {
@@ -151,7 +167,7 @@ void start_ap() {
     esp_wifi_set_mode(WIFI_MODE_APSTA);
     esp_wifi_set_config(WIFI_IF_AP, &ap);
     announce_portal();
-    set_status("AP " + g_ap_name + " (192.168.4.1)");
+    set_status("AP " + g_ap_name + " (" + kSetupIp + ")");
     if (!g_safe_mode) captive_dns_start();
     schedule_station_retry();
     ESP_LOGI(kTag, "access point %s up", g_ap_name.c_str());
@@ -207,21 +223,20 @@ fetch('/update',{method:'POST',body:x}).then(r=>r.text()).then(t=>p.textContent=
 .catch(e=>p.textContent='Failed: '+e)}
 </script></body></html>)HTML";
 
-// RFC 8908 captive-portal API: tells the phone it is captive and where the portal page is.
-esp_err_t get_captive(httpd_req_t* r) {
-    httpd_resp_set_type(r, "application/captive+json");
-    httpd_resp_set_hdr(r, "Cache-Control", "private");
-    const bool open = g_ap_mode && !g_safe_mode;
-    return httpd_resp_sendstr(r, open ? "{\"captive\":true,\"user-portal-url\":\"http://192.168.4.1/setup\"}"
-                                      : "{\"captive\":false}");
-}
+const char kPortalPage[] = R"HTML(<!doctype html><html><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><title>helix-knomi setup</title>
+<meta http-equiv=refresh content="0;url=/setup"></head>
+<body style="font:16px system-ui;background:#101418;color:#e8eef2;padding:1em">
+<p>Opening setup... <a href=/setup style="color:#7fd8c0">tap here</a> if it doesn't open.</p></body></html>)HTML";
 
 esp_err_t get_root(httpd_req_t* r) {
     // During setup the front door is the setup page. "/?status" still reaches this one.
     if (g_ap_mode && !g_safe_mode && httpd_req_get_url_query_len(r) == 0) {
-        httpd_resp_set_status(r, "302 Found");
-        httpd_resp_set_hdr(r, "Location", "/setup");
-        return httpd_resp_send(r, "", 0);
+        // A page, not a bare redirect: Android checks the gateway's own address and only
+        // treats a real page there as a sign-in page.
+        httpd_resp_set_type(r, "text/html");
+        httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+        return httpd_resp_sendstr(r, kPortalPage);
     }
     httpd_resp_set_type(r, "text/html");
     const esp_err_t e = httpd_resp_send(r, kPage, HTTPD_RESP_USE_STRLEN);
@@ -444,7 +459,6 @@ void start_http() {
         {"/status", HTTP_GET, get_status, nullptr},
         {"/screenshot", HTTP_GET, get_screenshot, nullptr},
         {"/accel", HTTP_GET, get_accel, nullptr},
-        {"/captive", HTTP_GET, get_captive, nullptr},
         {"/update", HTTP_POST, post_update, nullptr},
         {"/wifi", HTTP_POST, post_wifi, nullptr},
         {"/api/restart", HTTP_POST, post_api_restart, nullptr},
@@ -466,6 +480,8 @@ void net_set_report(const std::string& text) {
 }
 
 bool net_ap_mode() { return g_ap_mode; }
+
+int net_ap_clients() { return g_ap_clients; }
 
 std::string net_ap_name() { return g_ap_name; }
 
@@ -491,6 +507,7 @@ bool net_join(const std::string& ssid, const std::string& pass) {
     {
         std::lock_guard<std::mutex> l(g_mu);
         g_join = "joining";
+        g_join_ssid = ssid;
         g_sta_ip.clear();
     }
     esp_wifi_disconnect();

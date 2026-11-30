@@ -88,7 +88,7 @@ To go back to stock: hold B while plugging in, then
 If the display doesn't know your WiFi, it shows **Scan to set up** with a QR code. Scan it with
 your phone's camera (iPhone and Android both read it) and accept joining the
 `helix-knomi-XXXX` network. The setup page opens by itself; if it doesn't, open
-`http://192.168.4.1` in the browser. Pick your WiFi, enter the password, then pick your printer.
+`http://4.3.2.1` in the browser (or scan the second code the screen shows once your phone has joined). Pick your WiFi, enter the password, then pick your printer.
 
 Once it's on your WiFi without a printer, the screen shows a second QR code that opens the
 settings page, and on a touch screen you can also pick the printer from the on-screen menu

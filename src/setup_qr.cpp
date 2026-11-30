@@ -21,9 +21,13 @@ std::string wifi_qr_payload(const std::string& ssid, const std::string& password
     return "WIFI:T:WPA;S:" + escape(ssid) + ";P:" + escape(password) + ";;";
 }
 
-SetupGuide setup_guide(const std::string& ap_name, const std::string& sta_ip) {
+SetupGuide setup_guide(const std::string& ap_name, const std::string& sta_ip, bool phone_joined) {
     SetupGuide g;
-    if (!ap_name.empty()) {
+    if (!ap_name.empty() && phone_joined) {
+        g.qr = std::string("http://") + kSetupIp + "/setup";
+        g.title = "Phone connected";
+        g.hint = std::string("or open ") + kSetupIp;
+    } else if (!ap_name.empty()) {
         g.qr = wifi_qr_payload(ap_name);
         g.title = "Scan to set up";
         g.hint = ap_name;

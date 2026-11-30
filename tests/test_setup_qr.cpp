@@ -29,3 +29,11 @@ TEST("setup mode offers the access point, home WiFi offers the settings page") {
 TEST("while the access point is up it wins over a home address") {
     CHECK(setup_guide("helix-knomi-d0dc", "192.168.1.50").qr.rfind("WIFI:", 0) == 0);
 }
+
+TEST("once a phone has joined the setup network the code opens the setup page") {
+    const SetupGuide g = setup_guide("helix-knomi-d0dc", "", true);
+    CHECK(g.qr == "http://4.3.2.1/setup");
+    CHECK(g.title == "Phone connected");
+    CHECK(g.hint == "or open 4.3.2.1");
+    CHECK(setup_guide("helix-knomi-d0dc", "", false).qr.rfind("WIFI:", 0) == 0);
+}

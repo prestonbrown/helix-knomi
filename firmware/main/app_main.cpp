@@ -117,8 +117,10 @@ void pin_in_place(lv_obj_t* o) {
 }
 
 void read_touch(lv_indev_t*, lv_indev_data_t* data) {
-    data->point.x = g_touch.x;
-    data->point.y = g_touch.y;
+    // With no finger down the controller reports 4095,4095; LVGL keeps the last real point.
+    static lv_point_t last = {0, 0};
+    if (g_touch.down && g_touch.x < BOARD_LCD_SIZE && g_touch.y < BOARD_LCD_SIZE) last = {g_touch.x, g_touch.y};
+    data->point = last;
     if (g_touch_held_over && !g_touch.down) g_touch_held_over = false;
     data->state = g_touch.down && !g_touch_held_over ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
@@ -420,7 +422,8 @@ void ui_main(void* arg) {
             // A code to scan whenever setup is the next step: the setup network while it is up,
             // else the settings page when no printer is set.
             const std::string ap = hw::net_ap_mode() ? hw::net_ap_name() : "";
-            guide = setup_guide(ap, ap.empty() && applied.mr_host.empty() ? hw::net_sta_ip() : "");
+            guide = setup_guide(ap, ap.empty() && applied.mr_host.empty() ? hw::net_sta_ip() : "",
+                                hw::net_ap_clients() > 0);
         }
 
         FaceModel m;

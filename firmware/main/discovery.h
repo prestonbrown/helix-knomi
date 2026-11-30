@@ -33,6 +33,10 @@ void discovery_start();
 // Asks for a new scan. Ignored while one runs or within a few seconds of the last one ending.
 void discovery_request();
 
+// Ends a running scan within a second or so (probes in flight finish first); what it found
+// so far stays. For when the user has already picked a printer.
+void discovery_cancel();
+
 DiscoveryState discovery_state();
 
 }  // namespace knomi::hw

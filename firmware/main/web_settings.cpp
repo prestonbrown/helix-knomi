@@ -17,6 +17,7 @@
 #include "net.h"
 #include "settings.h"
 #include "settings_store.h"
+#include "setup_qr.h"
 #include "updater.h"
 
 namespace knomi::hw {
@@ -46,6 +47,7 @@ button.alt{background:#2b3842;color:inherit}a{color:#7fd8c0}.row{display:flex;ga
 .row>*{flex:1}.row>.port{flex:0 0 6em}.msg{min-height:1.4em;margin:.6em 0;color:#9fb0ba}
 .err{color:#ff7a7a}.chk{display:flex;align-items:center;gap:.5em;margin:.2em 0 .6em;color:#9fb0ba}
 .chk input{width:auto;margin:0}.pick{padding:.5em;border:1px solid #394650;border-radius:6px;margin:.3em 0;cursor:pointer}
+.pick.sel{border-color:#1fbf8f;background:#163028}
 .pick small{color:#9fb0ba;display:block}.hide{display:none}
 .bar{height:.6em;background:#1b232a;border-radius:4px;overflow:hidden;margin:.6em 0}
 .bar>div{height:100%;width:0;background:#1fbf8f;transition:width .3s}
@@ -81,8 +83,8 @@ return ',M'+mon+'.'+(day+7>dim?5:Math.ceil(day/7))+'.'+w.getUTCDay()+(min==120?'
 return tz+nm(off(jan)==dst?jan:jul,'DST')+(dst-std==60?'':po(dst))+rule(into,std)+rule(outof,dst)}
 /*tz-end*/
 function esc(t){const d=document.createElement('div');d.textContent=t;return d.innerHTML}
-function discover(){say('dmsg','Looking for printers...');dpoll('?scan=1')}
-function dpoll(q){api('/api/discover'+(q||'')).then(d=>{const a=d.printers;
+function discover(){window.dpicked=0;say('dmsg','Looking for printers...');dpoll('?scan=1')}
+function dpoll(q){if(window.dpicked&&!q)return;api('/api/discover'+(q||'')).then(d=>{if(window.dpicked&&!q)return;const a=d.printers;
 const pct=d.total?Math.round(100*d.probed/d.total):0;
 say('dmsg',d.scanning?'Looking for printers... '+pct+'%'+(a.length?' Tap one to use it:':''):
 a.length?'Tap one to use it:':'None found. Enter the address below.');
@@ -90,7 +92,10 @@ $('list').innerHTML=a.map((p,i)=>'<div class=pick onclick="pick('+i+')">'+esc(p.
 '<small>'+esc(p.host)+':'+p.port+'</small></div>').join('');window.found=a;
 window.derr=0;if(d.scanning)setTimeout(dpoll,1500)}).catch(()=>{if(++window.derr>5)
 return say('dmsg','Search failed. Enter the address below.',1);setTimeout(()=>dpoll(q),2000)})}
-function pick(i){const p=window.found[i];$('host').value=p.host;$('port').value=p.port}
+// A tap is the user's choice: stop the search and the polling, and mark the row.
+function pick(i){const p=window.found[i];$('host').value=p.host;$('port').value=p.port;window.dpicked=1;
+fetch('/api/discover?stop=1').catch(()=>{});document.querySelectorAll('.pick').forEach((e,j)=>e.classList.toggle('sel',j==i));
+say('dmsg',p.name+' selected.')}
 </script>
 )HTML";
 
@@ -291,12 +296,16 @@ esp_err_t post_api_update_install(httpd_req_t* r) {
 // ---- discovery ----
 
 // {"scanning","probed","total","printers":[{"name","host","hostname","port","source"}]}.
-// `?scan=1` asks for a new scan; the page then polls until `scanning` is false.
+// `?scan=1` asks for a new scan; the page then polls until `scanning` is false. `?stop=1`
+// ends a running scan (the user picked a printer).
 esp_err_t get_api_discover(httpd_req_t* r) {
     char q[32] = {}, v[4] = {};
     if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK && httpd_query_key_value(q, "scan", v, sizeof v) == ESP_OK &&
         v[0] == '1')
         discovery_request();
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK && httpd_query_key_value(q, "stop", v, sizeof v) == ESP_OK &&
+        v[0] == '1')
+        discovery_cancel();
     const DiscoveryState st = discovery_state();
     Json o(cJSON_CreateObject());
     cJSON_AddBoolToObject(o.get(), "scanning", st.scanning);
@@ -370,9 +379,13 @@ esp_err_t get_api_wifi_state(httpd_req_t* r) {
 // Captive portal: while the setup AP is up, any path we do not serve goes to the setup page.
 esp_err_t not_found(httpd_req_t* r, httpd_err_code_t) {
     if (!net_ap_mode()) return httpd_resp_send_err(r, HTTPD_404_NOT_FOUND, "not found");
+    // Android counts a 3xx with a body as a captive portal; an empty or 204 answer is not one.
+    static const std::string kSetupUrl = std::string("http://") + kSetupIp + "/setup";
     httpd_resp_set_status(r, "302 Found");
-    httpd_resp_set_hdr(r, "Location", "http://192.168.4.1/setup");
-    return httpd_resp_send(r, "", 0);
+    httpd_resp_set_hdr(r, "Location", kSetupUrl.c_str());
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    httpd_resp_set_type(r, "text/html");
+    return httpd_resp_sendstr(r, "<a href=/setup>helix-knomi setup</a>");
 }
 
 }  // namespace

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "captive_dns.h"
+#include "setup_qr.h"
+#include "esp_netif.h"
 
 #include "dns_reply.h"
 #include "esp_log.h"
@@ -12,7 +14,7 @@ namespace knomi::hw {
 namespace {
 
 constexpr const char* kTag = "dns";
-constexpr uint32_t kPortalIp = 0xC0A80401;  // 192.168.4.1
+constexpr uint32_t kPortalIp = kSetupIpHostOrder;
 bool g_started = false;
 
 void dns_task(void*) {
@@ -28,7 +30,7 @@ void dns_task(void*) {
         vTaskDelete(nullptr);
         return;
     }
-    ESP_LOGI(kTag, "captive DNS answering every name with 192.168.4.1");
+    ESP_LOGI(kTag, "captive DNS answering every name with %s", kSetupIp);
     uint8_t in[512], out[512 + 16];
     for (;;) {
         sockaddr_in from = {};

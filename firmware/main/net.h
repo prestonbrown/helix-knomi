@@ -17,6 +17,9 @@ void net_start(bool safe_mode);
 
 // True while the setup access point is up.
 bool net_ap_mode();
+
+// Devices currently joined to the setup access point.
+int net_ap_clients();
 std::string net_ap_name();
 
 // Stores WiFi credentials. In station mode this restarts to apply them and returns true.
@@ -33,7 +36,7 @@ void net_restart_soon(Restart kind);
 // stalled client cannot hold the one server task. Returns what httpd_req_recv returned.
 int net_recv(httpd_req_t* r, char* buf, size_t len);
 
-// "192.168.1.246", "AP helix-knomi-90a1 (192.168.4.1)", or "connecting".
+// "192.168.1.246", "AP helix-knomi-90a1 (4.3.2.1)", or "connecting".
 std::string net_status();
 
 // Extra lines appended to GET /status (the display profile).
