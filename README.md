@@ -39,6 +39,11 @@ The thin outer ring shows the color of the loaded filament (red in these capture
 | **Done** | Check mark, with fireworks | Print time and bed temperature | <img src="docs/img/knomi-comet-done.png" width="120" alt=""> | <img src="docs/img/knomi-slosh-done.png" width="120" alt=""> |
 | **Paused** | Pause sign, pulsing amber | The reason, such as a filament runout | <img src="docs/img/knomi-comet-paused.png" width="120" alt=""> | <img src="docs/img/knomi-slosh-paused.png" width="120" alt=""> |
 
+- **Getting ready:** with HelixScreen's HelixPrint plugin installed, the start of a print names
+  each step HelixScreen sees (homing, leveling, bed mesh, heat soak, purging) with its progress and
+  how long until the print starts. Percent done, time left and layers then match what HelixScreen
+  shows. Without the plugin, these come from Moonraker, and a printer busy homing or leveling
+  outside a print shows **Busy**.
 - **Error:** a red cross and Klipper's shutdown message.
 - **Offline:** shown when Moonraker can't be reached or Klipper is still starting up.
 - **Idle:** a clock over one of four screensavers (starfield, fireflies, orbits, analog), which take turns by default.

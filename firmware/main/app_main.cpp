@@ -492,7 +492,8 @@ void ui_main(void* arg) {
         }
         if (now_us - last_report > 1000000) {
             last_report = now_us;
-            hw::net_set_report(profile_report(face_name));
+            const char* source = m.snap.from_helixscreen ? "HelixScreen (companion status) and Moonraker" : "Moonraker";
+            hw::net_set_report(std::string("printer    ") + source + "\n" + profile_report(face_name));
         }
         // The faces animate every frame, so pace the loop to the frame period rather than to
         // LVGL's next timer. One tick at least, so lower-priority tasks on this core still run.

@@ -94,6 +94,16 @@ bool still(const char* name, float progress, PrinterSnapshot* out, float* done_a
     else if (!std::strcmp(name, "offline")) { s.klippy = KlippyState::Disconnected; }
     // A preheat from the idle printer: the bed still climbing, then both heaters at target.
     else if (!std::strcmp(name, "preheat")) { s.job = JobState::Standby; s.nozzle = s.nozzle_target = 260.0f; s.bed_target = 100.0f; s.bed = 40.0f + progress * 60.0f; }
+    // HelixScreen's PRINT_START phases: a bed mesh partway through, and a heat soak.
+    else if (!std::strcmp(name, "meshing")) {
+        s.job = JobState::Printing; s.from_helixscreen = true; s.phase = "BED_MESH";
+        s.phase_progress = static_cast<int>(progress * 100.0f); s.phase_message = "Probing 12/25"; s.phase_left_s = 95.0f;
+    }
+    else if (!std::strcmp(name, "soaking")) {
+        s.job = JobState::Printing; s.from_helixscreen = true; s.phase = "SOAKING"; s.phase_left_s = 252.0f;
+    }
+    // Homing or leveling outside a print, with no HelixScreen to name it.
+    else if (!std::strcmp(name, "busy")) { s.job = JobState::Standby; s.nozzle_target = s.bed_target = 0.0f; s.nozzle = s.bed = 24.0f; s.busy = true; }
     else if (!std::strcmp(name, "hot")) { s.job = JobState::Standby; s.nozzle = 260.4f; s.nozzle_target = 260.0f; s.bed = 100.2f; s.bed_target = 100.0f; }
     else return false;
     *out = s;

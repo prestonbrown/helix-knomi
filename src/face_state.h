@@ -6,6 +6,7 @@
 #pragma once
 
 #include <optional>
+#include <string>
 
 #include "printer_model.h"
 
@@ -14,6 +15,18 @@ namespace knomi {
 enum class FaceState { Offline, Error, Attention, Heating, Printing, Done, Idle };
 
 const char* to_string(FaceState s);
+
+// A command or macro running outside a print (homing, leveling) leaves Idle after this long,
+// so a quick command does not flash the face.
+constexpr float kBusyAfterS = 2.0f;
+
+// HelixScreen's PRINT_START phase name as a short label for the screen: "BED_MESH" reads
+// "BED MESH", "QGL" and "Z_TILT" read "LEVELING". Names it does not know read "PREPARING".
+const char* phase_label(const std::string& phase);
+// True for the phases that wait on a heater, where the temperature is the reading to show.
+bool is_heating_phase(const std::string& phase);
+// True while HelixScreen reports a PRINT_START phase still to finish.
+bool in_start_phase(const PrinterSnapshot& s);
 
 // How close to its target a heater counts as there.
 constexpr float kAtTempMarginC = 3.0f;
@@ -50,6 +63,7 @@ private:
     // The job state last seen while connected. Empty until the first connection, so a
     // print that finished before boot does not celebrate again.
     std::optional<JobState> last_job_;
+    float busy_since_ = -1.0f;  // when the printer last turned busy outside a print, negative when not
 };
 
 }  // namespace knomi

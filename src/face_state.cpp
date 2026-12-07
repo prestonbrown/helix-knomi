@@ -16,7 +16,34 @@ const char* to_string(FaceState s) {
     return "?";
 }
 
+const char* phase_label(const std::string& phase) {
+    struct Label {
+        const char* phase;
+        const char* label;
+    };
+    static constexpr Label kLabels[] = {
+        {"INITIALIZING", "STARTING"},       {"HOMING", "HOMING"},
+        {"MOTOR_SYNC", "SYNCING MOTORS"},   {"HEATING_BED", "HEATING BED"},
+        {"SOAKING", "SOAKING"},             {"HEATING_CHAMBER", "HEATING CHAMBER"},
+        {"HEATING_NOZZLE", "HEATING NOZZLE"}, {"QGL", "LEVELING"},
+        {"Z_TILT", "LEVELING"},             {"BED_MESH", "BED MESH"},
+        {"CLEANING", "CLEANING"},           {"PURGING", "PURGING"},
+    };
+    for (const Label& l : kLabels)
+        if (phase == l.phase) return l.label;
+    return "PREPARING";
+}
+
+bool is_heating_phase(const std::string& phase) {
+    return phase == "HEATING_BED" || phase == "HEATING_NOZZLE" || phase == "HEATING_CHAMBER" || phase == "SOAKING";
+}
+
+bool in_start_phase(const PrinterSnapshot& s) {
+    return !s.phase.empty() && s.phase != "COMPLETE" && s.phase != "IDLE";
+}
+
 float time_left_s(const PrinterSnapshot& s) {
+    if (s.eta_s >= 0.0f) return s.eta_s;
     const bool early = s.progress < 0.05f || s.print_duration_s < 60.0f;
     if (early) {
         if (s.slicer_estimate_s > 0.0f) {
@@ -56,9 +83,12 @@ FaceState FaceStateMachine::classify(const PrinterSnapshot& s, float now_s) {
             return FaceState::Attention;
         case JobState::Printing:
             done_hold_ = false;
-            // Klipper reports "printing" while the start macro heats; the print has not
-            // moved yet, so that stretch is Heating.
-            return (s.progress < 0.01f && heating(s)) ? FaceState::Heating : FaceState::Printing;
+            busy_since_ = -1.0f;
+            // Klipper reports "printing" while the start macro heats, homes and levels; the
+            // print has not moved yet, so that stretch is Heating. HelixScreen names the
+            // phase; without it only a heater still climbing shows it.
+            return (s.progress < 0.01f && (heating(s) || in_start_phase(s))) ? FaceState::Heating
+                                                                              : FaceState::Printing;
         case JobState::Complete:
             if (last_job_ && *last_job_ != JobState::Complete && !done_hold_) {
                 done_hold_ = true;
@@ -75,6 +105,14 @@ FaceState FaceStateMachine::classify(const PrinterSnapshot& s, float now_s) {
         const bool expired = now_s - done_since_ >= cfg_.done_hold_s && s.bed < cfg_.done_bed_cool_c;
         if (!expired) return FaceState::Done;
         done_hold_ = false;
+    }
+    // A printer working outside a print (homing, leveling, a long macro) may be moving, so
+    // it leaves Idle, where touch works.
+    if (!s.busy) {
+        busy_since_ = -1.0f;
+    } else {
+        if (busy_since_ < 0.0f) busy_since_ = now_s;
+        if (now_s - busy_since_ >= kBusyAfterS) return FaceState::Heating;
     }
     // An idle printer with a heater on shows its temperatures, at target or not: a hot
     // nozzle is worth seeing from across the room. Turning the heaters off brings the clock.

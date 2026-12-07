@@ -153,13 +153,30 @@ void Readout::update(const FaceModel& m, bool show_clock) {
             break;
         }
         case FaceState::Heating: {
+            if (!is_heating_phase(s.phase) && (in_start_phase(s) || (s.job == JobState::Standby && s.busy))) {
+                // A start phase that does not wait on a heater, or work outside a print: its
+                // name, its own progress when HelixScreen knows it, else the nozzle.
+                snprintf(top, sizeof top, "%s", in_start_phase(s) ? phase_label(s.phase) : "BUSY");
+                if (s.phase_progress >= 0) snprintf(big, sizeof big, "%d%%", s.phase_progress);
+                else snprintf(big, sizeof big, "%d\xC2\xB0", static_cast<int>(std::lround(s.nozzle)));
+                snprintf(sub1, sizeof sub1, "%s", !s.phase_message.empty() ? s.phase_message.c_str()
+                                                  : in_start_phase(s)       ? ""
+                                                                            : s.printer_name.c_str());
+                if (s.phase_left_s >= 0.0f) {
+                    char d[24];
+                    format_duration(d, sizeof d, s.phase_left_s);
+                    snprintf(sub2, sizeof sub2, "print in %s", d);
+                }
+                break;
+            }
             const bool ready = at_temperature(s);
             // Climbing: the heater furthest from its target. At temperature: the nozzle when it
             // has a target, so the big number does not flip between heaters as they settle.
             const bool nozzle_first = s.nozzle_target > 0.0f &&
                 (ready || s.bed_target <= 0.0f || s.nozzle_target - s.nozzle >= s.bed_target - s.bed);
             const float cur = nozzle_first ? s.nozzle : s.bed;
-            snprintf(top, sizeof top, ready ? "AT TEMP" : nozzle_first ? "HEATING NOZZLE" : "HEATING BED");
+            if (in_start_phase(s)) snprintf(top, sizeof top, "%s", phase_label(s.phase));
+            else snprintf(top, sizeof top, ready ? "AT TEMP" : nozzle_first ? "HEATING NOZZLE" : "HEATING BED");
             snprintf(big, sizeof big, "%d\xC2\xB0", static_cast<int>(std::lround(cur)));
             snprintf(sub1, sizeof sub1, "target %d\xC2\xB0", static_cast<int>(nozzle_first ? s.nozzle_target : s.bed_target));
             // The other heater, kept short: the circle is narrow this low.
@@ -173,6 +190,11 @@ void Readout::update(const FaceModel& m, bool show_clock) {
             else
                 snprintf(sub2, sizeof sub2, "%s %d/%d\xC2\xB0", name, static_cast<int>(std::lround(other)),
                          static_cast<int>(other_target));
+            if (in_start_phase(s) && s.phase_left_s >= 0.0f) {
+                char d[24];
+                format_duration(d, sizeof d, s.phase_left_s);
+                snprintf(sub2, sizeof sub2, "print in %s", d);
+            }
             break;
         }
         case FaceState::Attention:

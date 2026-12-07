@@ -58,6 +58,12 @@ public:
     bool poll(float now_s);
     static constexpr float kInfoPollS = 2.0f;
 
+    // Call every few hundred ms with the same clock as poll(). HelixScreen's companion
+    // status lapses kCompanionStaleS after the last one arrived (its app sends one at least
+    // every 15 s during a print), and Moonraker's own figures take over.
+    Changes expire(float now_s);
+    static constexpr float kCompanionStaleS = 45.0f;
+
     // Requests to send now, oldest first. Empties the queue.
     std::vector<Outgoing> take_outgoing();
     // The transport could not send request `id`; no answer will come, so stop waiting.
@@ -76,7 +82,7 @@ public:
     void set_host(const std::string& host) { snap_.host = host; }
 
 private:
-    enum class Kind { Identify, ServerInfo, Subscribe, Metadata, Theme, PrinterInfo, UiName };
+    enum class Kind { Identify, ServerInfo, Subscribe, Metadata, Theme, PrinterInfo, UiName, Companion };
     struct Pending {
         Kind kind;
         std::string arg;  // Metadata: the file the answer belongs to; UiName: the namespace
@@ -92,6 +98,7 @@ private:
     bool apply_status(const void* status);
     bool apply_metadata(const void* result, const std::string& file);
     bool apply_theme(const void* root, bool* tz_changed);
+    bool apply_companion(const void* status);
     void rebuild();
 
     bool info_pending() const;
@@ -111,7 +118,19 @@ private:
     // M73 progress when the slicer sends it, else the file position.
     float display_progress_ = 0.0f, sdcard_progress_ = 0.0f;
     int meta_layers_ = 0;
-    int info_total_layer_ = 0;
+    int info_total_layer_ = 0, info_layer_ = 0;
+    // The last companion status from HelixScreen's plugin. Unknown figures are negative.
+    struct Companion {
+        bool live = false;
+        float at_s = -1.0f;  // when expire() first saw it; negative until then
+        std::string phase, phase_message;
+        int phase_progress = -1;
+        float phase_left_s = -1.0f;
+        float progress = -1.0f;  // 0..1
+        float eta_s = -1.0f;
+        int layer = -1, layers = -1;
+    };
+    Companion companion_;
     // The printer's name: what Mainsail or Fluidd call it, else Klipper's hostname.
     std::string mainsail_name_, fluidd_name_, hostname_;
 };

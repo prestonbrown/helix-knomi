@@ -29,10 +29,20 @@ struct PrinterSnapshot {
     std::string host;                // what we are connecting to, for the offline face
     uint32_t filament_rgb = 0;       // 0xRRGGBB
     bool has_filament_color = false;
+    bool busy = false;               // idle_timeout reports "Printing": a command or macro is running
+
+    // HelixScreen's own view, from its plugin's companion status. While it is live, progress,
+    // layer and layer_total hold HelixScreen's figures instead of Moonraker's.
+    bool from_helixscreen = false;
+    std::string phase;          // PRINT_START phase name ("BED_MESH"), empty outside one
+    int phase_progress = -1;    // 0..100, negative when unknown
+    std::string phase_message;
+    float phase_left_s = -1.0f;  // seconds until the print itself starts, negative when unknown
+    float eta_s = -1.0f;         // HelixScreen's time left in the job, negative when unknown
 };
 
 // Seconds left in the job, or a negative value when there is nothing to show.
-// Early in a print the progress-based figure swings wildly, so the slicer's estimate
+// HelixScreen's estimate wins when it sent one. Otherwise, early in a print the progress-based figure swings wildly, so the slicer's estimate
 // carries the first 5% (and the first minute) when the file has one.
 float time_left_s(const PrinterSnapshot& s);
 

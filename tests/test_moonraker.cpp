@@ -61,7 +61,7 @@ TEST("connect identifies, asks server.info and reads the theme") {
     Session s;
     s.on_connected();
     const auto out = s.take_outgoing();
-    CHECK(out.size() == 5);
+    CHECK(out.size() == 6);
     CHECK(contains(out[0].text, "\"method\":\"server.connection.identify\""));
     CHECK(contains(out[0].text, "\"client_name\":\"helix-knomi\""));
     CHECK(contains(out[0].text, "\"type\":\"display\""));
@@ -71,6 +71,7 @@ TEST("connect identifies, asks server.info and reads the theme") {
     CHECK(contains(out[2].text, "\"key\":\"theme\""));
     CHECK(contains(out[3].text, "\"namespace\":\"mainsail\""));
     CHECK(contains(out[4].text, "\"namespace\":\"fluidd\""));
+    CHECK(contains(out[5].text, "\"method\":\"server.helix.companion_status\""));
     CHECK(s.take_outgoing().empty());
     CHECK(s.snapshot().klippy == KlippyState::Disconnected);
 }
@@ -509,4 +510,136 @@ TEST("the old theme entry without a time zone offers none") {
     s.request_theme();
     respond(s, id_for(s.take_outgoing(), "get_item"), "theme_ok.json");
     CHECK(s.host_tz().empty());
+}
+
+namespace {
+
+std::string companion_note(const std::string& status) {
+    return R"({"jsonrpc":"2.0","method":"notify_helix_companion_status","params":[)" + status + "]}";
+}
+
+const char* kMeshing =
+    R"({"version":1,"phase":"BED_MESH","phase_progress":40,"phase_message":"Probing 12/25",)"
+    R"("preprint_remaining_s":95,"progress":0,"eta_s":null,"layer":null,"layers":null})";
+const char* kPrinting =
+    R"({"version":1,"phase":null,"phase_progress":0,"phase_message":"","preprint_remaining_s":null,)"
+    R"("progress":47,"eta_s":2710,"layer":112,"layers":240})";
+
+// A session printing from the notify_printing fixture: 12% by M73, layer 4 of 30.
+Session printing_session() {
+    Session s = ready_session();
+    feed_fixture(s, "notify_printing.json");
+    s.take_outgoing();
+    return s;
+}
+
+}  // namespace
+
+TEST("connect also asks HelixScreen's plugin for the last companion status") {
+    Session s;
+    s.on_connected();
+    const auto out = s.take_outgoing();
+    CHECK(id_for(out, "\"method\":\"server.helix.companion_status\"") > 0);
+}
+
+TEST("the subscription includes idle_timeout's state") {
+    std::vector<Outgoing> sent;
+    ready_session(&sent);
+    CHECK(contains(sent[0].text, "\"idle_timeout\":[\"state\"]"));
+}
+
+TEST("idle_timeout Printing outside a print marks the printer busy") {
+    Session s = ready_session();
+    Changes c = feed(s, R"({"method":"notify_status_update","params":[{"idle_timeout":{"state":"Printing"}},1]})");
+    CHECK(c.snapshot);
+    CHECK(s.snapshot().busy);
+    feed(s, R"({"method":"notify_status_update","params":[{"idle_timeout":{"state":"Ready"}},1]})");
+    CHECK(!s.snapshot().busy);
+}
+
+TEST("a companion status names the start phase and its progress") {
+    Session s = printing_session();
+    const Changes c = feed(s, companion_note(kMeshing));
+    CHECK(c.snapshot);
+    const PrinterSnapshot& p = s.snapshot();
+    CHECK(p.from_helixscreen);
+    CHECK(p.phase == "BED_MESH");
+    CHECK(p.phase_progress == 40);
+    CHECK(p.phase_message == "Probing 12/25");
+    CHECK(near(p.phase_left_s, 95.0f));
+}
+
+TEST("a companion status carries HelixScreen's progress, time left and layers") {
+    Session s = printing_session();
+    feed(s, companion_note(kPrinting));
+    const PrinterSnapshot& p = s.snapshot();
+    CHECK(p.phase.empty());
+    CHECK(p.phase_progress < 0);
+    CHECK(p.phase_left_s < 0.0f);
+    CHECK(near(p.progress, 0.47f));
+    CHECK(near(p.eta_s, 2710.0f));
+    CHECK(p.layer == 112 && p.layer_total == 240);
+    // Moonraker's own updates keep arriving and do not override HelixScreen's figures.
+    feed_fixture(s, "notify_printing.json");
+    CHECK(near(s.snapshot().progress, 0.47f));
+    CHECK(s.snapshot().layer == 112);
+}
+
+TEST("a companion status of another version, or not an object, is ignored") {
+    Session s = printing_session();
+    CHECK(!feed(s, companion_note(R"({"version":2,"phase":"HOMING","progress":5})")).snapshot);
+    CHECK(!feed(s, companion_note("[1,2]")).snapshot);
+    CHECK(!s.snapshot().from_helixscreen);
+    CHECK(near(s.snapshot().progress, 0.12f));
+}
+
+TEST("the plugin's stored companion status applies on connect, and its absence is quiet") {
+    Session s;
+    s.on_connected();
+    const auto out = s.take_outgoing();
+    const int id = id_for(out, "server.helix.companion_status");
+    respond_text(s, id, std::string(R"({"result":{"status":)") + kPrinting + "}}");
+    CHECK(s.snapshot().from_helixscreen);
+
+    Session t;
+    t.on_connected();
+    const int tid = id_for(t.take_outgoing(), "server.helix.companion_status");
+    const Changes c = respond_text(t, tid, R"({"error":{"code":404,"message":"Method not found"}})");
+    CHECK(!c.snapshot);
+    CHECK(!t.snapshot().from_helixscreen);
+    respond_text(t, 999, R"({"result":{"status":null}})");
+    CHECK(!t.snapshot().from_helixscreen);
+}
+
+TEST("HelixScreen's figures lapse when it goes quiet, and Moonraker's take over") {
+    Session s = printing_session();
+    s.expire(10.0f);
+    feed(s, companion_note(kPrinting));
+    CHECK(!s.expire(11.0f).snapshot);  // the receipt is timed from the next call
+    CHECK(!s.expire(11.0f + Session::kCompanionStaleS - 1.0f).snapshot);
+    CHECK(s.snapshot().from_helixscreen);
+    const Changes c = s.expire(11.0f + Session::kCompanionStaleS + 1.0f);
+    CHECK(c.snapshot);
+    CHECK(!s.snapshot().from_helixscreen);
+    CHECK(near(s.snapshot().progress, 0.12f));
+    CHECK(s.snapshot().layer == 4 && s.snapshot().layer_total == 30);
+    CHECK(s.snapshot().eta_s < 0.0f);
+}
+
+TEST("a fresh companion status keeps HelixScreen's figures alive") {
+    Session s = printing_session();
+    feed(s, companion_note(kPrinting));
+    s.expire(0.0f);
+    feed(s, companion_note(kPrinting));
+    s.expire(Session::kCompanionStaleS - 1.0f);
+    CHECK(!s.expire(Session::kCompanionStaleS + 5.0f).snapshot);
+    CHECK(s.snapshot().from_helixscreen);
+}
+
+TEST("a disconnect forgets HelixScreen's figures") {
+    Session s = printing_session();
+    feed(s, companion_note(kMeshing));
+    s.on_disconnected();
+    CHECK(!s.snapshot().from_helixscreen);
+    CHECK(s.snapshot().phase.empty());
 }

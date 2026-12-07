@@ -221,11 +221,23 @@ void MoonrakerWs::run() {
                 flush_outgoing();
             }
             bool asked;
+            mr::Changes c;
+            PrinterSnapshot snap;
+            std::optional<Palette> pal;
+            std::string tz;
             {
                 std::lock_guard<std::mutex> lock(mu_);
-                asked = session_.poll(static_cast<float>(now) / 1000.0f);
+                const float now_s = static_cast<float>(now) / 1000.0f;
+                asked = session_.poll(now_s);
+                c = session_.expire(now_s);
+                if (c.snapshot) {
+                    snap = session_.snapshot();
+                    pal = session_.palette();
+                    tz = session_.host_tz();
+                }
             }
             if (asked) flush_outgoing();
+            if (c.snapshot) publish(c, snap, pal, tz);
         }
 
         const bool attempt_stalled = client_ && !connected_ && now - attempt_ms > kConnectTimeoutMs;

@@ -6,6 +6,7 @@
 //   knomi-sim                                   # SDL window, looping tour
 //   knomi-sim --headless --out DIR --seconds 40 # tour frames at 30 fps
 //   knomi-sim --headless --out DIR --still printing --progress 0.47
+//   (stills: printing heating attention done error idle offline preheat hot meshing soaking busy)
 //   --face comet|slosh picks the face (comet by default)
 //   --saver NAME picks the Idle screensaver: rotate (default), fireflies, starfield, analog, orbits
 //   --rotate-every S  seconds per screensaver in rotate mode (600 by default)

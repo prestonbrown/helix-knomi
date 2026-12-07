@@ -89,7 +89,9 @@ bool operator==(const PrinterSnapshot& a, const PrinterSnapshot& b) {
            a.bed_target == b.bed_target && a.layer == b.layer && a.layer_total == b.layer_total &&
            a.print_duration_s == b.print_duration_s && a.slicer_estimate_s == b.slicer_estimate_s &&
            a.message == b.message && a.printer_name == b.printer_name && a.host == b.host &&
-           a.filament_rgb == b.filament_rgb && a.has_filament_color == b.has_filament_color;
+           a.filament_rgb == b.filament_rgb && a.has_filament_color == b.has_filament_color && a.busy == b.busy &&
+           a.from_helixscreen == b.from_helixscreen && a.phase == b.phase && a.phase_progress == b.phase_progress &&
+           a.phase_message == b.phase_message && a.phase_left_s == b.phase_left_s && a.eta_s == b.eta_s;
 }
 
 bool parse_hex_color(const char* text, uint32_t& out) {
@@ -141,6 +143,7 @@ void Session::on_connected() {
     send("server.info", nullptr, Kind::ServerInfo);
     request_theme();
     queue_names();
+    send("server.helix.companion_status", nullptr, Kind::Companion);
 }
 
 Changes Session::on_disconnected() {
@@ -159,7 +162,8 @@ Changes Session::on_disconnected() {
     print_message_.clear();
     webhook_message_.clear();
     display_progress_ = sdcard_progress_ = 0.0f;
-    meta_layers_ = info_total_layer_ = 0;
+    meta_layers_ = info_total_layer_ = info_layer_ = 0;
+    companion_ = Companion();
     Changes c;
     c.snapshot = !(before == snap_);
     return c;
@@ -181,6 +185,7 @@ void Session::queue_subscribe() {
     add_array(objects, "extruder", {"temperature", "target"});
     add_array(objects, "heater_bed", {"temperature", "target"});
     add_array(objects, "webhooks", {"state", "state_message"});
+    add_array(objects, "idle_timeout", {"state"});
     send("printer.objects.subscribe", params, Kind::Subscribe);
 }
 
@@ -237,10 +242,73 @@ bool Session::poll(float now_s) {
 
 void Session::rebuild() {
     snap_.progress = clamp01(display_progress_ > 0.0f ? display_progress_ : sdcard_progress_);
+    snap_.layer = info_layer_;
     const bool klippy_down = snap_.klippy == KlippyState::Shutdown || snap_.klippy == KlippyState::Error;
     snap_.message = (klippy_down && !webhook_message_.empty()) ? webhook_message_ : print_message_;
     snap_.layer_total = info_total_layer_ > 0 ? info_total_layer_ : meta_layers_;
     snap_.printer_name = !mainsail_name_.empty() ? mainsail_name_ : (!fluidd_name_.empty() ? fluidd_name_ : hostname_);
+
+    const Companion& h = companion_;
+    snap_.from_helixscreen = h.live;
+    snap_.phase = h.live ? h.phase : std::string();
+    snap_.phase_progress = h.live ? h.phase_progress : -1;
+    snap_.phase_message = h.live ? h.phase_message : std::string();
+    snap_.phase_left_s = h.live ? h.phase_left_s : -1.0f;
+    snap_.eta_s = h.live ? h.eta_s : -1.0f;
+    if (!h.live) return;
+    if (h.progress >= 0.0f) snap_.progress = h.progress;
+    if (h.layer >= 0) snap_.layer = h.layer;
+    if (h.layers > 0) snap_.layer_total = h.layers;
+}
+
+namespace {
+
+// A non-negative number, else -1: the companion status sends null for "unknown".
+float number_or_unknown(const cJSON* j) {
+    float v;
+    return as_number(j, v) && v >= 0.0f ? v : -1.0f;
+}
+
+}  // namespace
+
+bool Session::apply_companion(const void* status) {
+    const cJSON* st = static_cast<const cJSON*>(status);
+    if (!cJSON_IsObject(st)) return false;
+    float version = 0.0f;
+    if (!as_number(member(st, "version"), version) || version != 1.0f) return false;
+    const PrinterSnapshot before = snap_;
+    Companion h;
+    h.live = true;
+    as_string(member(st, "phase"), h.phase);
+    if (!h.phase.empty()) {
+        const float pp = number_or_unknown(member(st, "phase_progress"));
+        h.phase_progress = pp < 0.0f ? -1 : static_cast<int>(pp > 100.0f ? 100.0f : pp);
+        as_string(member(st, "phase_message"), h.phase_message);
+        h.phase_left_s = number_or_unknown(member(st, "preprint_remaining_s"));
+    }
+    const float pct = number_or_unknown(member(st, "progress"));
+    h.progress = pct < 0.0f ? -1.0f : clamp01(pct / 100.0f);
+    h.eta_s = number_or_unknown(member(st, "eta_s"));
+    h.layer = static_cast<int>(number_or_unknown(member(st, "layer")));
+    h.layers = static_cast<int>(number_or_unknown(member(st, "layers")));
+    companion_ = h;
+    rebuild();
+    return !(before == snap_);
+}
+
+Changes Session::expire(float now_s) {
+    Changes c;
+    if (!companion_.live) return c;
+    if (companion_.at_s < 0.0f) {
+        companion_.at_s = now_s;
+        return c;
+    }
+    if (now_s - companion_.at_s <= kCompanionStaleS) return c;
+    const PrinterSnapshot before = snap_;
+    companion_ = Companion();
+    rebuild();
+    c.snapshot = !(before == snap_);
+    return c;
 }
 
 bool Session::apply_status(const void* status) {
@@ -262,7 +330,7 @@ bool Session::apply_status(const void* status) {
         if (as_string(member(ps, "message"), s)) print_message_ = s;
         if (const cJSON* info = member(ps, "info")) {
             int v;
-            if (as_int_or_null(member(info, "current_layer"), v)) snap_.layer = v;
+            if (as_int_or_null(member(info, "current_layer"), v)) info_layer_ = v;
             if (as_int_or_null(member(info, "total_layer"), v)) info_total_layer_ = v;
         }
     }
@@ -286,6 +354,10 @@ bool Session::apply_status(const void* status) {
             if (auto ks = klippy_state(s)) snap_.klippy = *ks;
         }
         if (as_string(member(wh, "state_message"), s)) webhook_message_ = s;
+    }
+    if (const cJSON* it = member(status, "idle_timeout")) {
+        std::string s;
+        if (as_string(member(it, "state"), s)) snap_.busy = s == "Printing";
     }
 
     rebuild();
@@ -397,6 +469,10 @@ Changes Session::handle_response(int id, const void* root) {
         case Kind::Theme:
             c.palette = apply_theme(root, &c.host_tz);
             break;
+        case Kind::Companion:
+            // Without HelixScreen's plugin the method does not exist; Moonraker's figures stand.
+            if (!failed) c.snapshot = apply_companion(member(result, "status"));
+            break;
         case Kind::PrinterInfo: {
             std::string host;
             if (failed || !as_string(member(result, "hostname"), host)) break;
@@ -430,6 +506,9 @@ Changes Session::handle_notification(const std::string& method, const void* para
     if (method == "notify_status_update") {
         const cJSON* arr = static_cast<const cJSON*>(params);
         if (cJSON_IsArray(arr)) c.snapshot = apply_status(cJSON_GetArrayItem(arr, 0));
+    } else if (method == "notify_helix_companion_status") {
+        const cJSON* arr = static_cast<const cJSON*>(params);
+        if (cJSON_IsArray(arr)) c.snapshot = apply_companion(cJSON_GetArrayItem(arr, 0));
     } else if (method == "notify_klippy_ready") {
         c.snapshot = snap_.klippy != KlippyState::Ready;
         snap_.klippy = KlippyState::Ready;

@@ -16,7 +16,7 @@ make -C build knomi-tests knomi-sim
 ./build/knomi-tests                      # all C++ tests
 python3 tests/test_posix_tz.py           # the settings page's time zone code vs tzdata (needs node)
 ./build/knomi-sim --headless --out DIR --still printing --progress 0.47   # one PPM frame
-#   --still: printing heating attention done error idle offline preheat hot
+#   --still: printing heating attention done error idle offline preheat hot meshing soaking busy
 #   --face comet|slosh  --saver NAME  --setup ap|sta (QR screens)  --menu main|printer|face|saver|brightness
 
 # Firmware (ESP-IDF 5.5.5 in the official container); both boards share firmware/sdkconfig

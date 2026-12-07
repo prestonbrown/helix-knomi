@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <cmath>
+#include <string>
 
 #include "check.h"
 #include "face_state.h"
@@ -172,4 +173,49 @@ TEST("at_temperature is true once every heater with a target is within the margi
     s.bed_target = 100.0f;
     s.bed = 60.0f;
     CHECK(!at_temperature(s));
+}
+
+TEST("a HelixScreen start phase is Heating even at temperature, until the print moves") {
+    FaceStateMachine m;
+    PrinterSnapshot s = printing(0.0f);
+    s.phase = "BED_MESH";
+    CHECK(m.update(s, 0) == FaceState::Heating);
+    s.phase = "COMPLETE";
+    CHECK(m.update(s, 1) == FaceState::Printing);
+    s.phase.clear();
+    CHECK(m.update(s, 2) == FaceState::Printing);
+}
+
+TEST("a busy printer outside a print leaves Idle once the work lasts") {
+    FaceStateMachine m;
+    PrinterSnapshot s = ready();
+    CHECK(m.update(s, 0) == FaceState::Idle);
+    s.busy = true;
+    CHECK(m.update(s, 1) == FaceState::Idle);  // a quick command does not flash the face
+    CHECK(m.update(s, 1 + kBusyAfterS - 0.1f) == FaceState::Idle);
+    CHECK(m.update(s, 1 + kBusyAfterS) == FaceState::Heating);
+    s.busy = false;
+    CHECK(m.update(s, 10) == FaceState::Idle);
+    s.busy = true;
+    CHECK(m.update(s, 11) == FaceState::Idle);  // the wait starts again
+}
+
+TEST("HelixScreen's time left wins over the progress-based figure") {
+    PrinterSnapshot s = printing(0.5f);
+    s.print_duration_s = 1000.0f;
+    CHECK(std::fabs(time_left_s(s) - 1000.0f) < 0.01f);
+    s.eta_s = 420.0f;
+    CHECK(std::fabs(time_left_s(s) - 420.0f) < 0.01f);
+}
+
+TEST("start phases read as short labels") {
+    CHECK(std::string(phase_label("BED_MESH")) == "BED MESH");
+    CHECK(std::string(phase_label("QGL")) == "LEVELING");
+    CHECK(std::string(phase_label("Z_TILT")) == "LEVELING");
+    CHECK(std::string(phase_label("HEATING_BED")) == "HEATING BED");
+    CHECK(std::string(phase_label("INITIALIZING")) == "STARTING");
+    CHECK(std::string(phase_label("MOTOR_SYNC")) == "SYNCING MOTORS");
+    CHECK(std::string(phase_label("SOMETHING_NEW")) == "PREPARING");
+    CHECK(is_heating_phase("SOAKING") && is_heating_phase("HEATING_CHAMBER"));
+    CHECK(!is_heating_phase("HOMING"));
 }
