@@ -59,8 +59,8 @@ states. Getting ready and Busy come from the simulator, which runs the same draw
 
 ## Install
 
-KNOMI 1 support is planned. Download the files below from the
-[latest release](https://github.com/prestonbrown/helix-knomi/releases/latest).
+It runs on the BTT KNOMI 2 and the Mellow FLY-Halo, not the original KNOMI 1. Download the files
+below from the [latest release](https://github.com/prestonbrown/helix-knomi/releases/latest).
 
 ### KNOMI 2 (over WiFi, no cable)
 

@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 helix-knomi is replacement firmware that turns round 240x240 ESP32-S3 printer displays (BTT
-KNOMI 2, Mellow FLY-Halo; KNOMI 1 planned) into a Klipper/Moonraker print-status display
+KNOMI 2, Mellow FLY-Halo) into a Klipper/Moonraker print-status display
 readable from across the room. It is a companion to [HelixScreen](https://github.com/prestonbrown/helixscreen),
 never a replacement, and matches its theme colors when both are installed. Read `README.md`
 (user view) and `docs/DESIGN.md` (constraints and their reasons) before changing anything.

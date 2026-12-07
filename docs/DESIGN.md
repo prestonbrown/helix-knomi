@@ -31,7 +31,8 @@ transitions and screensavers.
 ## Non-goals
 
 - Replacing HelixScreen or any main screen. No printer control.
-- KNOMI 1 (classic ESP32, no touch). Possibly later; nothing here should rule it out.
+- KNOMI 1. It is a classic ESP32 with no touch screen and no accelerometer, so it would need its own
+  build, display driver and button-only setup.
 - The camera header (OV2640).
 
 ## Anti-goals (failure even if it works)
