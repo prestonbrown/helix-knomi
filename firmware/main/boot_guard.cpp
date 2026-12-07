@@ -124,9 +124,24 @@ const esp_partition_t* other_image(const esp_partition_t* run) {
     return other;
 }
 
+// BTT's stock firmware and bootloader are built with the IDF's own app rollback: its
+// installer marks the new image NEW, the bootloader turns that into PENDING_VERIFY on the
+// first boot and, on the next boot, ABORTED, which sends every later boot back to the other
+// slot. Marking the image valid hands rollback to this guard, which adopts the image with the
+// other slot as its way back.
+void cancel_bootloader_rollback(const esp_partition_t* run) {
+    esp_ota_img_states_t st;
+    if (!run || esp_ota_get_state_partition(run, &st) != ESP_OK) return;
+    if (st != ESP_OTA_IMG_NEW && st != ESP_OTA_IMG_PENDING_VERIFY) return;
+    const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+    if (err == ESP_OK) ESP_LOGW(kTag, "%s was waiting for the bootloader's verification; marked valid", run->label);
+    else ESP_LOGE(kTag, "could not mark %s valid for the bootloader: %s", run->label, esp_err_to_name(err));
+}
+
 }  // namespace
 
 void boot_guard_early() {
+    cancel_bootloader_rollback(esp_ota_get_running_partition());
     nvs_handle_t h;
     if (nvs_open(kNvsNs, NVS_READWRITE, &h) != ESP_OK) {
         ESP_LOGE(kTag, "NVS unavailable; the boot guard is off for this boot");
@@ -194,6 +209,7 @@ void boot_guard_early() {
 
 void boot_guard_nvs_failed() {
     const esp_partition_t* run = esp_ota_get_running_partition();
+    cancel_bootloader_rollback(run);
     const esp_partition_t* other = other_image(run);
     if (other && esp_ota_set_boot_partition(other) == ESP_OK) {
         ESP_LOGE(kTag, "NVS will not start; booting %s", other->label);
