@@ -327,7 +327,9 @@ void Readout::update(const FaceModel& m, bool show_clock, float room_r) {
     if (sub1_font == &font_bold_18 && text_width(sub1, sub1_font) > room_width(room_r, sub1_.y(), sub1_font))
         sub1_font = &font_bold_14;
     sub1_.set_font(sub1_font);
-    for (ReadoutLine* l : {&top_, &sub1_, &sub2_}) l->set_width(room_width(room_r, l->y(), l->font()));
+    // The setup screens draw no ring or rim, and their title and hint sit clear of the edge.
+    for (ReadoutLine* l : {&top_, &sub1_, &sub2_})
+        l->set_width(layout_ == Layout::Qr ? 200 : room_width(room_r, l->y(), l->font()));
     show_glyph(glyph, text, glyph_opa);
 }
 
