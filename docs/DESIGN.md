@@ -82,9 +82,13 @@ BTT's published KNOMI 2 partition table (`knomi2_partitions.bin`):
   partition table byte for byte: our IDF 5.5.5 probe booted from app0, wrote app1 through the
   OTA API and booted from it, then installed a different build over HTTP into app0 and booted
   that. Both directions of the slot switch work.
-- The stock bootloader has no app rollback (no rollback strings in it), so our app must be
-  robust on its own: update page up before the display or Moonraker code runs, and never
-  blocked behind Moonraker.
+- The stock bootloader has the ESP-IDF's app rollback (Arduino-ESP32 2.x builds it with
+  `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). The stock updater marks a new image NEW, the
+  bootloader makes it PENDING_VERIFY on its first boot and ABORTED on the next, and then boots
+  the other slot. Our app is built without that option, so the boot guard calls
+  `esp_ota_mark_app_valid_cancel_rollback()` at every boot and does rollback itself. Our app
+  must be robust on its own: update page up before the display or Moonraker code runs, and
+  never blocked behind Moonraker.
 - The first install goes through the stock web page's "Update FW" upload: a multipart POST to
   `/update` (KNOMI-NG documents `curl -F "MD5=<md5>" -F "firmware=@fw.bin;filename=firmware"
   http://<knomi>/update`). Later installs use our page: a raw POST of the image to `/update`.
@@ -132,7 +136,7 @@ Each state has one reading for 3 m and small print for people at the printer.
 
 | State | From across the room | Up close |
 |---|---|---|
-| Heating | Ring fills toward target, warm color, flame shimmer; big current temperature | Nozzle and bed, current and target |
+| Heating | Ring fills toward target, warm color, flame shimmer; big current temperature, or the start step's progress | Nozzle and bed, current and target; the PRINT_START step and time until the print starts |
 | Printing | Progress ring in the theme's primary color; big percent | Time left, finish time, layer N/M |
 | Needs you | Warning color, slow pulse, big pause glyph | Klipper's pause reason or message |
 | Error / shutdown | Danger color fill, big X | Klipper's message |
@@ -143,6 +147,12 @@ Each state has one reading for 3 m and small print for people at the printer.
 - **Done** stays up until 10 minutes have passed and the bed has cooled below 40 C, or
   a new job starts, then goes to the screensaver.
 - **Idle** goes straight to the screensaver. Anything heating brings the status face back.
+- **Getting ready**: while Klipper reports printing and the print has not moved, HelixScreen's
+  PRINT_START phase (homing, leveling, bed mesh, soak, purge) shows on the Heating face. Without
+  HelixScreen, only a heater still climbing shows there.
+- **Busy**: Klipper's `idle_timeout` state "Printing" outside a print (homing or leveling
+  between prints) leaves Idle after 2 s and shows "BUSY" on the Heating face, so touch is off
+  while the toolhead may move.
 - A thin outer rim shows the loaded filament's color when known.
 - State changes animate; for example, a pause drains the ring color to the warning color.
 
@@ -150,9 +160,9 @@ Each state has one reading for 3 m and small print for people at the printer.
 `print_stats.message` or the pause macro's response. AFC and Happy Hare error detail is a
 later addition.
 
-Time left: progress-based estimate from `print_duration / progress`, falling back to the
-file's slicer estimate early in the print. This is a deliberate small port of the rule, not
-HelixScreen's estimator.
+Time left: HelixScreen's own estimate while its companion status is live (below). Otherwise a
+progress-based estimate from `print_duration / progress`, falling back to the file's slicer
+estimate early in the print, a deliberate small port of the rule.
 
 ## Themes
 
@@ -178,7 +188,7 @@ Color sources, chosen in settings:
    doesn't change colors.
 2. One of the KNOMI's own palettes.
 
-## The HelixScreen link (the only coupling)
+## The HelixScreen link
 
 HelixScreen writes its active theme palette to Moonraker's database whenever the theme or
 dark/light mode changes:
@@ -187,12 +197,40 @@ dark/light mode changes:
 - value: `{"version": 1, "mode": "dark"|"light", "primary": "#RRGGBB", "secondary": ...,
   "success": ..., "warning": ..., "danger": ..., "info": ..., "screen_bg": ..., "text": ...}`
 
+The record may also carry `"tz"`: the POSIX TZ string of the zone HelixScreen itself runs in.
+
 Moonraker sends no notification when a database item changes, so the KNOMI reads the entry
 on connect, on `notify_klippy_ready`, and every 60 seconds. The contract is documented in both
 repos; `version` lets either side evolve it.
 
+**Companion status** (live print figures). HelixScreen's app posts its own view of the print to
+its HelixPrint Moonraker plugin, which broadcasts it to every websocket client as
+`notify_helix_companion_status` with params `[status]`:
+
+`{"version":1, "phase":"BED_MESH"|null, "phase_progress":0-100, "phase_message":"...",
+"preprint_remaining_s":int|null, "progress":0-100, "eta_s":int|null, "layer":int|null,
+"layers":int|null}`
+
+`phase` is HelixScreen's PrintStartPhase name, null outside PRINT_START. `progress` is the
+percent HelixScreen displays. The app sends on change and every 15 s during a print; the plugin
+rebroadcasts an unchanged status at most every 10 s. On connect the KNOMI calls
+`server.helix.companion_status` with no params and gets `{"status": last or null}`, null when
+the plugin's copy is over 60 s old. Fallbacks: without the plugin the method does not exist,
+and 45 s after the last status the KNOMI drops HelixScreen's figures; either way progress,
+time left and layers come from Moonraker as before, and the phase is unknown.
+
 HelixScreen side: one writer hooked to theme changes, fed from `ThemePalette`
 (`include/theme_manager.h`). Tracked as prestonbrown/helixscreen#2216.
+
+## Diagnostics
+
+- `/log` and `/api/log`: an `esp_log_set_vprintf` hook copies every log line into an 8 KiB RAM
+  ring as well as the UART. The hook never blocks and never logs: it formats into a static
+  buffer under a try-lock and drops the line when the lock is busy. Pages poll it; no
+  websocket, for the socket budget.
+- `/api/coredump`: core dumps go to BTT's `coredump` partition (ELF, crc32). A crash is still a
+  panic reset, so the boot guard counts it as before.
+- Both work in safe mode.
 
 ## Setup (touch allowed here)
 

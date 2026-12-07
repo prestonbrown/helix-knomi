@@ -214,6 +214,8 @@ The KNOMI serves these on port 80.
 | `POST /api/update/check`, `POST /api/update/install` | Queue a check, or an install of the version the last check found |
 | `GET /screenshot` | The last whole frame sent to the panel, as a 240x240 BMP |
 | `GET /accel` | Latest accelerometer reading, plus the minimum and maximum since the previous read |
+| `GET /log`, `GET /api/log?since=N` | The recent log (an 8 KiB RAM ring); the API returns `{"seq","text"}` with the text written since sequence `N`. A line logged at the same moment as another may be missing; the USB serial log has every line |
+| `GET /api/coredump`, `DELETE /api/coredump`, `POST /api/coredump/erase` | Download the last crash dump (ELF, from the `coredump` partition; 404 when there is none), or erase it |
 
 Settings live in NVS namespace `knomi`: `mr_host`, `mr_port`, `face`, `colors`, `bright`,
 `saver`, `done_hold`, `tz`, `channel`. Setting `mr_host` to `demo` runs a looping tour of
@@ -221,12 +223,15 @@ every state instead of connecting to a printer.
 
 ### Boot guard
 
-BTT's bootloader has no app rollback, so `src/boot_policy.h` provides it. A new image is
+BTT's bootloader is built with the ESP-IDF's own app rollback, which would send an image
+installed from the stock firmware back to stock on its second boot. The boot guard marks the
+running image valid for the bootloader at every boot and handles rollback itself, in
+`src/boot_policy.h`. A new image is
 pending until it has served a web page and run 90 s, or run 10 minutes on WiFi. Three crash or
 power-cycle boots of a pending image, or eight restarts it made by itself, go back to the
 previous slot; an image installed from the stock firmware gets the stock slot as its way back.
 A confirmed image that crashes on three boots in a row starts in safe mode: WiFi, `/`,
-`/status`, `/update`, `/wifi` and `/api/restart` only, with the display off. Restarting from
+`/status`, `/update`, `/wifi`, `/api/restart`, `/log` and `/api/coredump` only, with the display off. Restarting from
 `/` or installing leaves safe mode, and so does a power cycle after five clean minutes. If safe
 mode crashes on three more boots, the unit goes back to the previous slot.
 

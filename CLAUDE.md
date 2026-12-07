@@ -50,7 +50,10 @@ differ from CI's.
   change the partition table or the bootloader, so every board builds for BTT's KNOMI 2 table
   (`firmware/partitions.csv`). Never write the `spiffs` partition: it holds BTT's animations and
   keeps going back to stock lossless.
-- **BTT's bootloader has no rollback.** `src/boot_policy` + `firmware/main/boot_guard` provide it:
+- **BTT's bootloader would roll back to stock; ours is the boot guard.** BTT's bootloader has the
+  IDF's app rollback and aborts an image that never marks itself valid, so `boot_guard_early()`
+  marks the running image valid at every boot. `src/boot_policy` + `firmware/main/boot_guard` do
+  rollback instead:
   repeated crashes or restarts roll back, a confirmed image that crash-loops starts in safe mode.
   Never add a restart path that does not go through `boot_guard_restart()`.
 - **The update page comes first.** WiFi and `/`, `/status`, `/update` start before the display or
@@ -101,7 +104,9 @@ asset key in the manifest.
 - Releases: bump `VERSION`, write `release-notes/v<VERSION>.md`, push, tag `v<VERSION>`. Units never
   install by themselves; the settings page offers the update.
 - The HelixScreen side: it publishes the `helixscreen`/`theme` Moonraker record this firmware reads
-  for colors and, optionally, the host time zone (`tz`).
+  for colors and, optionally, its time zone (`tz`), and its HelixPrint plugin broadcasts
+  `notify_helix_companion_status` (start phase, progress, time left, layers). Format and fallbacks:
+  `docs/DESIGN.md`, "The HelixScreen link".
 
 ## Code style
 
