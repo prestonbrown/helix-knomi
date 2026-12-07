@@ -1,6 +1,7 @@
 # Builds the firmware for a v* tag and publishes it where devices check for updates:
 #   <R2_PUBLIC_URL>/knomi/releases/v<version>/helix-knomi-<board>.bin (knomi2, fly-halo)
 #   <R2_PUBLIC_URL>/knomi/releases/v<version>/helix-knomi-fly-halo-usb-full.bin (first install)
+#   <R2_PUBLIC_URL>/knomi/releases/v<version>/helix-knomi-knomi2-usb-full.bin (from another KNOMI firmware)
 #   <R2_PUBLIC_URL>/knomi/<channel>/manifest.json
 # A prerelease tag (v0.2.0-beta.1) goes to the beta channel only; a plain release goes to
 # stable and beta, so beta users are never left behind a stable release.
@@ -57,9 +58,11 @@ jobs:
           cd firmware
           idf.py build
           idf.py -B build-halo -DKNOMI_BOARD=fly-halo build
-          # The FLY-Halo's first install is over USB (its stock firmware has no upload page):
+          # The FLY-Halo's first install is over USB (its stock firmware has no upload page), and
+          # a KNOMI 2 coming from other firmware may need BTT's partition table put back:
           # one image with bootloader, partition table and app, written at 0x0.
           (cd build-halo && esptool.py --chip esp32s3 merge_bin -o merged.bin @flash_args)
+          (cd build && esptool.py --chip esp32s3 merge_bin -o merged.bin @flash_args)
 
       - name: Stage the image
         shell: bash
@@ -68,6 +71,7 @@ jobs:
           cp firmware/build/helix_knomi.bin release-files/helix-knomi-knomi2.bin
           cp firmware/build-halo/helix_knomi.bin release-files/helix-knomi-fly-halo.bin
           cp firmware/build-halo/merged.bin release-files/helix-knomi-fly-halo-usb-full.bin
+          cp firmware/build/merged.bin release-files/helix-knomi-knomi2-usb-full.bin
           ls -l release-files
 
       - uses: actions/upload-artifact@v4
