@@ -38,6 +38,8 @@ The thin outer ring shows the color of the loaded filament (red in these capture
 | **Printing** | Percent done | Time left, layer, clock | <img src="docs/img/knomi-comet-printing.png" width="120" alt=""> | <img src="docs/img/knomi-slosh-printing.png" width="120" alt=""> |
 | **Done** | Check mark, with fireworks | Print time and bed temperature | <img src="docs/img/knomi-comet-done.png" width="120" alt=""> | <img src="docs/img/knomi-slosh-done.png" width="120" alt=""> |
 | **Paused** | Pause sign, pulsing amber | The reason, such as a filament runout | <img src="docs/img/knomi-comet-paused.png" width="120" alt=""> | <img src="docs/img/knomi-slosh-paused.png" width="120" alt=""> |
+| **Getting ready** | The start step's progress, or the temperature while heating or soaking | The step, such as BED MESH, and the time until the print starts | <img src="docs/img/knomi-comet-meshing.png" width="120" alt=""> | <img src="docs/img/knomi-slosh-meshing.png" width="120" alt=""> |
+| **Busy** | Nozzle temperature | Printer name | <img src="docs/img/knomi-comet-busy.png" width="120" alt=""> | <img src="docs/img/knomi-slosh-busy.png" width="120" alt=""> |
 
 - **Getting ready:** with HelixScreen's HelixPrint plugin installed, the start of a print names
   each step HelixScreen sees (homing, leveling, bed mesh, heat soak, purging) with its progress and
@@ -51,7 +53,8 @@ The thin outer ring shows the color of the loaded filament (red in these capture
 
 <img src="docs/img/knomi-idle-clock.png" width="240" alt="Idle clock over a screensaver">
 
-All of these images are real frames captured from a KNOMI 2, using its demo mode to step through the states.
+These images are real frames captured from a KNOMI 2, using its demo mode to step through the
+states. Getting ready and Busy come from the simulator, which runs the same drawing code.
 
 ## Install
 
@@ -216,6 +219,10 @@ The KNOMI serves these on port 80.
 | `GET /accel` | Latest accelerometer reading, plus the minimum and maximum since the previous read |
 | `GET /log`, `GET /api/log?since=N` | The recent log (an 8 KiB RAM ring); the API returns `{"seq","text"}` with the text written since sequence `N`. A line logged at the same moment as another may be missing; the USB serial log has every line |
 | `GET /api/coredump`, `DELETE /api/coredump`, `POST /api/coredump/erase` | Download the last crash dump (ELF, from the `coredump` partition; 404 when there is none), or erase it |
+
+The `/log` page, linked from the status page, follows the log as the unit runs:
+
+<img src="docs/img/log-page.png" width="600" alt="The log page">
 
 Settings live in NVS namespace `knomi`: `mr_host`, `mr_port`, `face`, `colors`, `bright`,
 `saver`, `done_hold`, `tz`, `channel`. Setting `mr_host` to `demo` runs a looping tour of
