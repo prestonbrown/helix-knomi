@@ -81,6 +81,26 @@ updates come over WiFi like on the KNOMI. You need `esptool`
 To go back to stock: hold B while plugging in, then
 `esptool.py --chip esp32s3 write_flash 0x0 halo-stock.bin`.
 
+### Coming from another KNOMI firmware (for example DiverOfDark's)
+
+Other KNOMI firmware may use a different partition table, and then the stock **Update FW**
+page path above can't work. Install over USB instead, with `esptool`
+(`pip install esptool`) and `helix-knomi-knomi2-usb-full.bin`. That image carries the
+bootloader and BTT's partition table along with helix-knomi, so it puts the KNOMI back on
+BTT's layout. The KNOMI 2's USB-C is a CH340 on a plain serial port, so it needs no special
+reset handling.
+
+1. Hold the button on the KNOMI while you plug it into your computer over USB-C, then let go.
+   It is now waiting for a download.
+2. Back up what is on it first, so you can go back (this takes about 25 minutes):
+   `esptool.py --chip esp32s3 read_flash 0 0x1000000 knomi-before.bin`
+3. Install: `esptool.py --chip esp32s3 write_flash 0x0 helix-knomi-knomi2-usb-full.bin`
+4. Unplug it and plug it back in without holding the button. Continue with [Setup](#setup).
+
+The image ends well before the filesystem area at 0x910000, so BTT's animations there are not
+touched. It does overwrite the settings area at 0x9000, so the KNOMI forgets its WiFi and
+shows the setup QR code.
+
 ### Setup
 
 <img src="docs/img/setup-qr.png" width="200" align="right" alt="The setup QR code on the screen">

@@ -26,3 +26,7 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
 # download, discovery probes and captive DNS need their own.
 CONFIG_LWIP_MAX_SOCKETS=20
 CONFIG_LWIP_SO_LINGER=y
+# A crash leaves an ELF core dump in BTT's 64 KiB coredump partition; /api/coredump serves it.
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
+CONFIG_ESP_COREDUMP_CHECKSUM_CRC32=y

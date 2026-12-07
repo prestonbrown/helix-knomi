@@ -13,6 +13,7 @@
 
 #include "board.h"
 #include "boot_guard.h"
+#include "diagnostics.h"
 #include "display.h"
 #include "draw_profile.h"
 #include "esp_log.h"
@@ -276,6 +277,7 @@ void ui_main(void* arg);
 }  // namespace
 
 extern "C" void app_main() {
+    hw::log_capture_start();
     const esp_partition_t* run = esp_ota_get_running_partition();
     ESP_LOGI(kTag, "helix-knomi starting from %s", run ? run->label : "?");
     init_nvs();

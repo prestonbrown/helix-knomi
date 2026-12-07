@@ -10,6 +10,7 @@
 
 #include "captive_dns.h"
 #include "boot_guard.h"
+#include "diagnostics.h"
 #include "display.h"
 #include "esp_app_desc.h"
 #include "esp_event.h"
@@ -222,7 +223,7 @@ style="stroke:var(--accent)" stroke-width=4 stroke-linecap=round /></svg>helix-k
 <input name=ssid placeholder="Network name" autocapitalize=off><input name=pass id=wp type=password placeholder=Password autocapitalize=off>
 <label class=chk><input type=checkbox onclick="wp.type=this.checked?'text':'password'">Show password</label>
 <button>Save and restart</button></form></details></section>
-<section class="card span"><details><summary>Diagnostics</summary><pre id=s></pre></details></section>
+<section class="card span"><details><summary>Diagnostics</summary><p><a href=/log>Live log</a> &middot; <a href=/api/coredump>Crash dump</a></p><pre id=s></pre></details></section>
 </div></main>
 <script>
 const names={firmware:'Firmware',partition:'Slot',network:'Network',uptime:'Running for',reset:'Last restart'};
@@ -471,7 +472,7 @@ void start_http() {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.recv_wait_timeout = 30;
     cfg.stack_size = 8192;
-    cfg.max_uri_handlers = 24;
+    cfg.max_uri_handlers = 32;
     cfg.lru_purge_enable = true;
     httpd_handle_t s = nullptr;
     ESP_ERROR_CHECK(httpd_start(&s, &cfg));
@@ -486,6 +487,7 @@ void start_http() {
         {"/api/restart", HTTP_POST, post_api_restart, nullptr},
     };
     for (const auto& u : uris) httpd_register_uri_handler(s, &u);
+    diagnostics_register(s);
     if (!g_safe_mode) web_settings_register(s);
 }
 
