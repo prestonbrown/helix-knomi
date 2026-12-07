@@ -137,7 +137,7 @@ Each state has one reading for 3 m and small print for people at the printer.
 
 | State | From across the room | Up close |
 |---|---|---|
-| Heating | Ring fills toward target, warm color, flame shimmer; big current temperature, or the start step's progress | Nozzle and bed, current and target; the PRINT_START step and time until the print starts |
+| Heating | Ring fills toward target, warm color, flame shimmer; big current temperature. A start step that is not heating (bed mesh, leveling) shows its own progress in the ring and the big number | Nozzle and bed, current and target; the PRINT_START step and time until the print starts |
 | Printing | Progress ring in the theme's primary color; big percent | Time left, finish time, layer N/M |
 | Needs you | Warning color, slow pulse, big pause glyph | Klipper's pause reason or message |
 | Error / shutdown | Danger color fill, big X | Klipper's message |

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "face_state.h"
 
+#include <cmath>
+
 namespace knomi {
 
 const char* to_string(FaceState s) {
@@ -44,6 +46,15 @@ bool busy_outside_print(const PrinterSnapshot& s) {
 
 bool in_start_phase(const PrinterSnapshot& s) {
     return s.job == JobState::Printing && !s.phase.empty() && s.phase != "COMPLETE" && s.phase != "IDLE";
+}
+
+bool shows_work(const PrinterSnapshot& s) {
+    return !is_heating_phase(s.phase) && (in_start_phase(s) || busy_outside_print(s));
+}
+
+float work_fraction(const PrinterSnapshot& s) {
+    if (!shows_work(s) || s.phase_progress < 0) return -1.0f;
+    return std::fmin(1.0f, static_cast<float>(s.phase_progress) / 100.0f);
 }
 
 float time_left_s(const PrinterSnapshot& s) {

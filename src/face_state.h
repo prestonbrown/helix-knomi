@@ -30,6 +30,12 @@ bool is_heating_phase(const std::string& phase);
 bool busy_outside_print(const PrinterSnapshot& s);
 // True while HelixScreen reports a PRINT_START phase still to finish in a print.
 bool in_start_phase(const PrinterSnapshot& s);
+// True when the Heating face shows work that is not heating (a start phase such as a bed
+// mesh, or a command outside a print) instead of a heater.
+bool shows_work(const PrinterSnapshot& s);
+// How far that work is, 0..1, from HelixScreen's phase progress; negative when the face shows
+// a heater or the progress is unknown.
+float work_fraction(const PrinterSnapshot& s);
 
 // How close to its target a heater counts as there.
 constexpr float kAtTempMarginC = 3.0f;

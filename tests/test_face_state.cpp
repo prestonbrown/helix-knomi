@@ -220,6 +220,26 @@ TEST("start phases read as short labels") {
     CHECK(!is_heating_phase("HOMING"));
 }
 
+TEST("work that is not heating reads as its own progress, a heating phase as the heater") {
+    PrinterSnapshot s = printing(0.0f);
+    s.phase = "BED_MESH";
+    s.phase_progress = 47;
+    CHECK(shows_work(s));
+    CHECK(std::fabs(work_fraction(s) - 0.47f) < 0.001f);
+    s.phase_progress = -1;
+    CHECK(shows_work(s));
+    CHECK(work_fraction(s) < 0.0f);
+    s.phase = "HEATING_BED";
+    s.phase_progress = 40;
+    CHECK(!shows_work(s));
+    CHECK(work_fraction(s) < 0.0f);
+    PrinterSnapshot busy = ready();
+    busy.busy = true;
+    CHECK(shows_work(busy));
+    busy.phase_progress = 100;
+    CHECK(std::fabs(work_fraction(busy) - 1.0f) < 0.001f);
+}
+
 TEST("homing after a finished or cancelled print is busy too") {
     FaceStateMachine m;
     PrinterSnapshot s = ready();

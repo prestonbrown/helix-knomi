@@ -148,6 +148,8 @@ private:
         switch (m.state) {
             case FaceState::Printing: return s.progress;
             case FaceState::Heating: {
+                const float work = work_fraction(s);
+                if (work >= 0.0f) return work;
                 const bool nozzle_first = s.nozzle_target > 0.0f &&
                     (s.bed_target <= 0.0f || s.nozzle_target - s.nozzle >= s.bed_target - s.bed);
                 const float cur = nozzle_first ? s.nozzle : s.bed;
