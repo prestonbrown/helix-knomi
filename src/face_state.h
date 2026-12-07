@@ -25,7 +25,10 @@ constexpr float kBusyAfterS = 2.0f;
 const char* phase_label(const std::string& phase);
 // True for the phases that wait on a heater, where the temperature is the reading to show.
 bool is_heating_phase(const std::string& phase);
-// True while HelixScreen reports a PRINT_START phase still to finish.
+// True when a command or macro runs while no print is printing or paused: homing or
+// leveling between prints, whatever print_stats still says about the last one.
+bool busy_outside_print(const PrinterSnapshot& s);
+// True while HelixScreen reports a PRINT_START phase still to finish in a print.
 bool in_start_phase(const PrinterSnapshot& s);
 
 // How close to its target a heater counts as there.

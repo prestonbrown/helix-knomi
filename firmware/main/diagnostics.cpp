@@ -36,19 +36,22 @@ vprintf_like_t g_original = nullptr;
 bool try_lock() { return !g_busy.exchange(true, std::memory_order_acquire); }
 void unlock() { g_busy.store(false, std::memory_order_release); }
 
+// Formats into a static buffer under the lock: tasks with small stacks log too (the event
+// loop task has 2304 bytes), so the hook adds no line buffer to the caller's stack.
+char g_line[kLineBytes];
+
 int capture_vprintf(const char* fmt, va_list args) {
-    va_list copy;
-    va_copy(copy, args);
-    char line[kLineBytes];
-    int n = vsnprintf(line, sizeof line, fmt, copy);
-    va_end(copy);
-    if (n > 0) {
-        size_t len = static_cast<size_t>(n) < sizeof line ? static_cast<size_t>(n) : sizeof line - 1;
-        if (static_cast<size_t>(n) >= sizeof line) line[len - 1] = '\n';
-        if (try_lock()) {
-            g_ring.append(line, len);
-            unlock();
+    if (try_lock()) {
+        va_list copy;
+        va_copy(copy, args);
+        const int n = vsnprintf(g_line, sizeof g_line, fmt, copy);
+        va_end(copy);
+        if (n > 0) {
+            size_t len = static_cast<size_t>(n) < sizeof g_line ? static_cast<size_t>(n) : sizeof g_line - 1;
+            if (static_cast<size_t>(n) >= sizeof g_line) g_line[len - 1] = '\n';
+            g_ring.append(g_line, len);
         }
+        unlock();
     }
     return g_original ? g_original(fmt, args) : vprintf(fmt, args);
 }
@@ -91,7 +94,8 @@ header{padding:10px 16px;background:#1d1d20;display:flex;gap:16px;align-items:ce
 header a{color:#3a7cc8}label{margin-left:auto;color:#9a9aa0}
 pre{margin:0;padding:12px 16px;white-space:pre-wrap;word-break:break-all;font:12px/1.4 ui-monospace,monospace}</style></head>
 <body><header><b>Log</b><a href=/?status>Status</a><a href=/api/coredump>Crash dump</a>
-<label><input type=checkbox id=f checked> Follow</label></header><pre id=o></pre>
+<label><input type=checkbox id=f checked> Follow</label></header>
+<p style="margin:8px 16px;color:#9a9aa0">A line logged at the same moment as another may be missing here. The USB serial log has every line.</p><pre id=o></pre>
 <script>
 let seq=0;
 function tick(){fetch('/api/log?since='+seq).then(r=>r.json()).then(j=>{

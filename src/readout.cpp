@@ -153,7 +153,7 @@ void Readout::update(const FaceModel& m, bool show_clock) {
             break;
         }
         case FaceState::Heating: {
-            if (!is_heating_phase(s.phase) && (in_start_phase(s) || (s.job == JobState::Standby && s.busy))) {
+            if (!is_heating_phase(s.phase) && (in_start_phase(s) || busy_outside_print(s))) {
                 // A start phase that does not wait on a heater, or work outside a print: its
                 // name, its own progress when HelixScreen knows it, else the nozzle.
                 snprintf(top, sizeof top, "%s", in_start_phase(s) ? phase_label(s.phase) : "BUSY");

@@ -94,10 +94,6 @@ void MoonrakerWs::on_event(void* self, const char*, int32_t id, void* data) {
 
 // Frames can arrive in several pieces; the Session sees a frame once it is whole.
 void MoonrakerWs::handle_data(const char* data, int len, int payload_len, int offset) {
-    mr::Changes c;
-    PrinterSnapshot snap;
-    std::optional<Palette> pal;
-    std::string tz;
     {
         std::lock_guard<std::mutex> lock(mu_);
         if (offset == 0) rx_.clear();
@@ -108,14 +104,13 @@ void MoonrakerWs::handle_data(const char* data, int len, int payload_len, int of
             rx_.clear();
             return;
         }
-        c = session_.handle_message(rx_.data(), rx_.size());
+        const mr::Changes c = session_.handle_message(rx_.data(), rx_.size());
         rx_.clear();
-        snap = session_.snapshot();
-        pal = session_.palette();
-        tz = session_.host_tz();
+        // Published under mu_, so this task and run() hand the UI their snapshots in the
+        // order the session made them.
+        publish(c, session_.snapshot(), session_.palette(), session_.host_tz());
     }
     flush_outgoing();
-    publish(c, snap, pal, tz);
 }
 
 // Runs without mu_: the client task holds the client's own lock while it delivers data and
@@ -221,23 +216,14 @@ void MoonrakerWs::run() {
                 flush_outgoing();
             }
             bool asked;
-            mr::Changes c;
-            PrinterSnapshot snap;
-            std::optional<Palette> pal;
-            std::string tz;
             {
                 std::lock_guard<std::mutex> lock(mu_);
                 const float now_s = static_cast<float>(now) / 1000.0f;
                 asked = session_.poll(now_s);
-                c = session_.expire(now_s);
-                if (c.snapshot) {
-                    snap = session_.snapshot();
-                    pal = session_.palette();
-                    tz = session_.host_tz();
-                }
+                const mr::Changes c = session_.expire(now_s);
+                publish(c, session_.snapshot(), session_.palette(), session_.host_tz());
             }
             if (asked) flush_outgoing();
-            if (c.snapshot) publish(c, snap, pal, tz);
         }
 
         const bool attempt_stalled = client_ && !connected_ && now - attempt_ms > kConnectTimeoutMs;

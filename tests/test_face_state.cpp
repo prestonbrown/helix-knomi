@@ -219,3 +219,23 @@ TEST("start phases read as short labels") {
     CHECK(is_heating_phase("SOAKING") && is_heating_phase("HEATING_CHAMBER"));
     CHECK(!is_heating_phase("HOMING"));
 }
+
+TEST("homing after a finished or cancelled print is busy too") {
+    FaceStateMachine m;
+    PrinterSnapshot s = ready();
+    s.job = JobState::Cancelled;
+    s.busy = true;
+    CHECK(busy_outside_print(s));
+    CHECK(m.update(s, 0) == FaceState::Idle);
+    CHECK(m.update(s, kBusyAfterS) == FaceState::Heating);
+    s.job = JobState::Printing;
+    CHECK(!busy_outside_print(s));
+}
+
+TEST("a start phase left over from another print does not show outside one") {
+    PrinterSnapshot s = ready();
+    s.phase = "BED_MESH";
+    CHECK(!in_start_phase(s));
+    s.job = JobState::Printing;
+    CHECK(in_start_phase(s));
+}

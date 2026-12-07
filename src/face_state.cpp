@@ -38,8 +38,12 @@ bool is_heating_phase(const std::string& phase) {
     return phase == "HEATING_BED" || phase == "HEATING_NOZZLE" || phase == "HEATING_CHAMBER" || phase == "SOAKING";
 }
 
+bool busy_outside_print(const PrinterSnapshot& s) {
+    return s.busy && s.job != JobState::Printing && s.job != JobState::Paused;
+}
+
 bool in_start_phase(const PrinterSnapshot& s) {
-    return !s.phase.empty() && s.phase != "COMPLETE" && s.phase != "IDLE";
+    return s.job == JobState::Printing && !s.phase.empty() && s.phase != "COMPLETE" && s.phase != "IDLE";
 }
 
 float time_left_s(const PrinterSnapshot& s) {
@@ -108,7 +112,7 @@ FaceState FaceStateMachine::classify(const PrinterSnapshot& s, float now_s) {
     }
     // A printer working outside a print (homing, leveling, a long macro) may be moving, so
     // it leaves Idle, where touch works.
-    if (!s.busy) {
+    if (!busy_outside_print(s)) {
         busy_since_ = -1.0f;
     } else {
         if (busy_since_ < 0.0f) busy_since_ = now_s;
