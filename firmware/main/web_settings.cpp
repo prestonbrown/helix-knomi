@@ -89,7 +89,7 @@ backdrop-filter:blur(6px);padding:10px max(16px,env(safe-area-inset-left)) max(1
 <div class=top><div class=in><div class=brand><svg width=30 height=30 viewBox="0 0 30 30" aria-hidden=true>
 <circle cx=15 cy=15 r=11 fill=none style="stroke:var(--alt)" stroke-width=4 /><path d="M15 4a11 11 0 1 1-10.5 14.3" fill=none
 style="stroke:var(--accent)" stroke-width=4 stroke-linecap=round /></svg><div>helix-knomi<small id=devname>&nbsp;</small></div></div>
-<nav class=tabs><a href=/settings id=t-settings>Settings</a><a href=/setup id=t-setup>Setup</a><a href=/?status>Status</a></nav></div></div>
+<nav class=tabs><a href=/settings id=t-settings>Settings</a><a href=/setup id=t-setup>Setup</a><a href=/?status>Status</a><a href=/log>Log</a></nav></div></div>
 )HTML";
 
 // Shared by both pages: a tiny fetch helper and the printer picker.

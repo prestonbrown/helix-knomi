@@ -88,14 +88,28 @@ esp_err_t get_api_log(httpd_req_t* r) {
 }
 
 const char kLogPage[] = R"HTML(<!doctype html><html><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width,initial-scale=1"><title>helix-knomi log</title>
-<style>body{margin:0;background:#161618;color:#e8e8ea;font:14px system-ui,sans-serif}
-header{padding:10px 16px;background:#1d1d20;display:flex;gap:16px;align-items:center}
-header a{color:#3a7cc8}label{margin-left:auto;color:#9a9aa0}
-pre{margin:0;padding:12px 16px;white-space:pre-wrap;word-break:break-all;font:12px/1.4 ui-monospace,monospace}</style></head>
-<body><header><b>Log</b><a href=/?status>Status</a><a href=/api/coredump>Crash dump</a>
-<label><input type=checkbox id=f checked> Follow</label></header>
-<p style="margin:8px 16px;color:#9a9aa0">A line logged at the same moment as another may be missing here. The USB serial log has every line.</p><pre id=o></pre>
+<meta name=viewport content="width=device-width,initial-scale=1"><title>helix-knomi log</title><style>
+:root{--bg:#19191c;--card:#202023;--line:#36363c;--field:#27272b;--fg:#e8e8ec;--muted:#a3a3ab;
+--accent:#3a7cc8;--accent-ink:#ffffff;--top:#1d1d20;--alt:#353539}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--accent)}.top{border-bottom:1px solid var(--line);background:var(--top)}
+.top .in{max-width:1040px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{font-weight:650;font-size:1.05em;margin-right:auto;display:flex;align-items:center;gap:10px}.tabs{display:flex;gap:4px}
+.tabs a{color:var(--muted);text-decoration:none;padding:7px 12px;border-radius:999px;font-size:.92em}.tabs a.on{background:var(--field);color:var(--fg)}
+.wrap{max-width:1040px;margin:0 auto;padding:18px 16px 40px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.bar{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:0 0 12px;color:var(--muted);font-size:.9em}
+.bar p{margin:0;flex:1;min-width:16em}.chk{display:flex;align-items:center;gap:8px}.chk input{width:18px;height:18px;margin:0}
+pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;background:var(--bg);
+padding:12px;border-radius:10px;min-height:8em}
+</style><link rel=stylesheet href=/theme.css></head><body>
+<div class=top><div class=in><div class=brand><svg width=30 height=30 viewBox="0 0 30 30" aria-hidden=true>
+<circle cx=15 cy=15 r=11 fill=none style="stroke:var(--alt)" stroke-width=4 /><path d="M15 4a11 11 0 1 1-10.5 14.3" fill=none
+style="stroke:var(--accent)" stroke-width=4 stroke-linecap=round /></svg>helix-knomi</div><nav class=tabs><a href=/settings>Settings</a>
+<a href=/setup>Setup</a><a href=/?status>Status</a><a href=/log class=on>Log</a></nav></div></div>
+<main class=wrap><section class=card><div class=bar><p>A line logged at the same moment as another may be missing here. The USB
+serial log has every line. <a href=/api/coredump>Download the last crash dump</a></p>
+<label class=chk><input type=checkbox id=f checked> Follow</label></div><pre id=o></pre></section></main>
 <script>
 let seq=0;
 function tick(){fetch('/api/log?since='+seq).then(r=>r.json()).then(j=>{

@@ -213,7 +213,7 @@ details summary{cursor:pointer;color:var(--muted)}pre{white-space:pre-wrap;font-
 <div class=top><div class=in><div class=brand style="display:flex;align-items:center;gap:10px"><svg width=30 height=30 viewBox="0 0 30 30" aria-hidden=true>
 <circle cx=15 cy=15 r=11 fill=none style="stroke:var(--alt)" stroke-width=4 /><path d="M15 4a11 11 0 1 1-10.5 14.3" fill=none
 style="stroke:var(--accent)" stroke-width=4 stroke-linecap=round /></svg>helix-knomi</div><nav class=tabs><a href=/settings>Settings</a>
-<a href=/setup>Setup</a><a href=/?status class=on>Status</a></nav></div></div>
+<a href=/setup>Setup</a><a href=/?status class=on>Status</a><a href=/log>Log</a></nav></div></div>
 <main class=wrap><div class=grid>
 <section class=card><h2>This display</h2><div class=kv id=kv>Loading...</div></section>
 <section class=card><h2>Install a firmware file</h2><input type=file id=f accept=.bin>
