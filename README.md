@@ -14,6 +14,7 @@ settings can be changed on the screen itself while the printer is idle.
 
 It comes from the [HelixScreen](https://github.com/prestonbrown/helixscreen) project and
 uses HelixScreen's theme colors when both are installed. You don't need HelixScreen to run it.
+What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
 
 > **Status: early.** It runs daily on a KNOMI 2 on a Voron 2.4 and has been tested on a FLY-Halo.
 > Please [open an issue](https://github.com/prestonbrown/helix-knomi/issues) if anything goes

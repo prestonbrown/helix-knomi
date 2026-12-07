@@ -101,7 +101,8 @@ asset key in the manifest.
   `print_stats.state` right before each install.
 - Web pages are C++ raw strings; after editing their scripts, fetch the served page and run
   `node --check` on the extracted `<script>` blocks.
-- Releases: bump `VERSION`, write `release-notes/v<VERSION>.md`, push, tag `v<VERSION>`. Units never
+- Releases: bump `VERSION`, write `release-notes/v<VERSION>.md`, add the same text at the top of
+  `CHANGELOG.md` under `## <VERSION> (<date>)`, push, tag `v<VERSION>`. Units never
   install by themselves; the settings page offers the update.
 - The HelixScreen side: it publishes the `helixscreen`/`theme` Moonraker record this firmware reads
   for colors and, optionally, its time zone (`tz`), and its HelixPrint plugin broadcasts
