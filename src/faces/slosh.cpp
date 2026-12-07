@@ -49,7 +49,7 @@ public:
         lv_obj_set_clickable(rim_, false);
         lv_obj_add_event_cb(rim_, draw_rim_cb, LV_EVENT_DRAW_MAIN, this);
 
-        readout_.build(screen);
+        readout_.build(screen, true);  // the liquid rises behind the text
     }
 
     Screensaver* screensaver() override { return saver_.get(); }
@@ -94,7 +94,7 @@ public:
 
         fireworks_.tick(m, dt);
         saver_->tick(m, dt);
-        readout_.update(m, saver_->shows_clock());
+        readout_.update(m, saver_->shows_clock(), 114.0f);  // inside the rim
     }
 
 private:

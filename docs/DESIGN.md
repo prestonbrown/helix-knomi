@@ -155,6 +155,11 @@ Each state has one reading for 3 m and small print for people at the printer.
   between prints) leaves Idle after 2 s and shows "BUSY" on the Heating face, so touch is off
   while the toolhead may move.
 - A thin outer rim shows the loaded filament's color when known.
+- Text stays inside the clear circle: inside the Comet ring while it shows, inside the rim
+  otherwise. Each small line gets the circle's width at its height; one wider than that
+  scrolls. A big number that would reach the ring (three-digit temperatures, 100%) drops from
+  84 px to 64 px. On Slosh, where the liquid rises behind the text, every line has a dark
+  outline and is drawn opaque.
 - State changes animate; for example, a pause drains the ring color to the warning color.
 
 "Needs you" covers `print_stats.state == paused` and Klipper prompts. The reason comes from

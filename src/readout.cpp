@@ -4,9 +4,11 @@
 #include <cmath>
 #include <cstdio>
 
+#include "pixel_draw.h"
 #include "widget_set.h"
 
 LV_FONT_DECLARE(font_big_84);
+LV_FONT_DECLARE(font_big_64);
 LV_FONT_DECLARE(font_bold_18);
 LV_FONT_DECLARE(font_bold_14);
 
@@ -16,16 +18,6 @@ namespace {
 
 constexpr int kQrBox = 116;
 constexpr int kQrMargin = 7;
-
-lv_obj_t* make_label(lv_obj_t* parent, const lv_font_t* font, int y) {
-    lv_obj_t* l = lv_label_create(parent);
-    lv_obj_set_style_text_font(l, font, 0);
-    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_width(l, 200);
-    lv_obj_align(l, LV_ALIGN_CENTER, 0, y);
-    lv_label_set_text(l, "");
-    return l;
-}
 
 lv_obj_t* make_line(lv_obj_t* parent, const lv_point_precise_t* pts, uint32_t n, int width) {
     lv_obj_t* l = lv_line_create(parent);
@@ -39,24 +31,106 @@ lv_obj_t* make_line(lv_obj_t* parent, const lv_point_precise_t* pts, uint32_t n,
 lv_obj_t* make_bar(lv_obj_t* parent, int x) {
     lv_obj_t* b = lv_obj_create(parent);
     lv_obj_remove_style_all(b);
-    lv_obj_set_size(b, 16, 60);
+    lv_obj_set_size(b, 16, 50);
     lv_obj_set_style_radius(b, 5, 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-    lv_obj_align(b, LV_ALIGN_CENTER, x, -14);
+    lv_obj_align(b, LV_ALIGN_CENTER, x, -33);
     lv_obj_set_hidden(b, true);
     return b;
 }
 
-const lv_point_precise_t kCheck[] = {{88, 104}, {110, 128}, {154, 82}};
-const lv_point_precise_t kCrossA[] = {{94, 76}, {146, 128}};
-const lv_point_precise_t kCrossB[] = {{146, 76}, {94, 128}};
+// The glyphs sit above center, so the lines under them are low enough to be wide.
+const lv_point_precise_t kCheck[] = {{88, 88}, {110, 112}, {154, 66}};
+const lv_point_precise_t kCrossA[] = {{94, 60}, {146, 112}};
+const lv_point_precise_t kCrossB[] = {{146, 60}, {94, 112}};
 
-void set_text_color(lv_obj_t* l, uint32_t rgb, lv_opa_t opa) {
-    ui::set_text_color(l, rgb);
-    ui::set_text_opa(l, opa);
+constexpr int kTextMargin = 3;          // clear pixels between a line and the edge of its room
+constexpr float kDigitHalfHeight = 0.36f;  // half a digit's height, as a share of the font size
+constexpr uint32_t kHaloRgb = 0x000000;
+
+int text_width(const char* text, const lv_font_t* font) {
+    lv_point_t size;
+    lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return size.x;
+}
+
+// The width a line of `font` centered at `y` has inside a circle of radius `r`.
+int room_width(float r, int y, const lv_font_t* font) {
+    const float half = lv_font_get_line_height(font) / 2.0f;
+    return px::chord_width(r, y - half, y + half, kTextMargin);
 }
 
 }  // namespace
+
+void ReadoutLine::build(lv_obj_t* parent, const lv_font_t* font, int y, bool halo) {
+    auto make = [&] {
+        lv_obj_t* l = lv_label_create(parent);
+        lv_obj_set_style_text_font(l, font, 0);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_text(l, "");
+        return l;
+    };
+    // Created first, so they draw behind the line.
+    if (halo) {
+        for (int i = 0; i < 4; i++) {
+            lv_obj_t* h = make();
+            ui::set_text_color(h, kHaloRgb);
+            halo_.push_back(h);
+        }
+    }
+    label_ = make();
+    font_ = font;
+    set_width(200);
+    y_ = y + 1;
+    set_y(y);
+}
+
+void ReadoutLine::set_text(const char* text) {
+    ui::set_text(label_, text);
+    for (lv_obj_t* h : halo_) ui::set_text(h, text);
+}
+
+void ReadoutLine::set_font(const lv_font_t* font) {
+    if (font == font_) return;
+    font_ = font;
+    ui::set_text_font(label_, font);
+    for (lv_obj_t* h : halo_) ui::set_text_font(h, font);
+    const int y = y_;
+    y_ = y + 1;
+    set_y(y);  // the halo's offset grows with the font
+}
+
+void ReadoutLine::set_width(int w) {
+    if (w == width_) return;
+    width_ = w;
+    lv_obj_set_width(label_, w);
+    for (lv_obj_t* h : halo_) lv_obj_set_width(h, w);
+}
+
+void ReadoutLine::set_y(int y) {
+    if (y == y_) return;
+    y_ = y;
+    lv_obj_align(label_, LV_ALIGN_CENTER, 0, y);
+    const int d = lv_font_get_line_height(font_) > 40 ? 2 : 1;
+    for (size_t i = 0; i < halo_.size(); i++) {
+        lv_obj_align(halo_[i], LV_ALIGN_CENTER, i & 1 ? d : -d, y + (i & 2 ? d : -d));
+    }
+}
+
+void ReadoutLine::set_color(uint32_t rgb, lv_opa_t opa) {
+    ui::set_text_color(label_, rgb);
+    // Over a halo, see-through text would show the dark copies through it: the line is drawn
+    // solid and `opa` only fades the halo.
+    ui::set_text_opa(label_, halo_.empty() ? opa : static_cast<lv_opa_t>(LV_OPA_COVER));
+    for (lv_obj_t* h : halo_) ui::set_text_opa(h, opa);
+}
+
+void ReadoutLine::set_scrolls(bool scrolls) {
+    const lv_label_long_mode_t mode = scrolls ? LV_LABEL_LONG_MODE_SCROLL_CIRCULAR : LV_LABEL_LONG_MODE_WRAP;
+    if (lv_label_get_long_mode(label_) == mode) return;
+    lv_label_set_long_mode(label_, mode);
+    for (lv_obj_t* h : halo_) lv_label_set_long_mode(h, mode);
+}
 
 void format_duration(char* out, size_t n, float seconds) {
     const int s = static_cast<int>(seconds + 0.5f);
@@ -65,17 +139,14 @@ void format_duration(char* out, size_t n, float seconds) {
     else snprintf(out, n, "%ds", s);
 }
 
-void Readout::build(lv_obj_t* parent) {
-    top_ = make_label(parent, &font_bold_14, -58);
-    big_ = make_label(parent, &font_big_84, -2);
-    lv_obj_set_width(big_, 236);  // "22:18" at 84 px is wider than the small-print column
-    sub1_ = make_label(parent, &font_bold_14, 52);
-    sub2_ = make_label(parent, &font_bold_14, 72);
-    // The circle is narrow this low; long messages scroll instead of being cut off.
-    for (lv_obj_t* l : {sub1_, sub2_}) {
-        lv_obj_set_width(l, 170);
-        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    }
+void Readout::build(lv_obj_t* parent, bool halo) {
+    top_.build(parent, &font_bold_14, -58, halo);
+    big_.build(parent, &font_big_84, -2, halo);
+    big_.set_width(236);
+    sub1_.build(parent, &font_bold_14, 52, halo);
+    sub2_.build(parent, &font_bold_14, 72, halo);
+    // A small line wider than the circle at its height scrolls instead of being cut off.
+    for (ReadoutLine* l : {&top_, &sub1_, &sub2_}) l->set_scrolls(true);
     check_ = make_line(parent, kCheck, 3, 14);
     cross_a_ = make_line(parent, kCrossA, 2, 14);
     cross_b_ = make_line(parent, kCrossB, 2, 14);
@@ -101,12 +172,12 @@ void Readout::build(lv_obj_t* parent) {
 void Readout::set_layout(Layout l) {
     if (l == layout_) return;
     layout_ = l;
-    // Normal: number in the middle, small print above and below. Centered: no number, so the
-    // two small lines move to the middle. Qr: a code in the middle, a title above, a hint below.
-    lv_obj_align(top_, LV_ALIGN_CENTER, 0, l == Layout::Qr ? -76 : -58);
-    lv_obj_align(sub1_, LV_ALIGN_CENTER, 0, l == Layout::Centered ? -14 : 52);
-    lv_obj_align(sub2_, LV_ALIGN_CENTER, 0, l == Layout::Centered ? 14 : l == Layout::Qr ? 70 : 72);
-    lv_obj_set_width(sub2_, l == Layout::Normal ? 170 : 200);
+    // Normal: number in the middle, small print above and below. Glyph: a drawn glyph above
+    // center, its title and detail under it. Centered: no number, so the two small lines move
+    // to the middle. Qr: a code in the middle, a title above, a hint below.
+    top_.set_y(l == Layout::Qr ? -76 : -58);
+    sub1_.set_y(l == Layout::Centered ? -14 : l == Layout::Glyph ? 10 : 52);
+    sub2_.set_y(l == Layout::Centered ? 14 : l == Layout::Glyph ? 31 : l == Layout::Qr ? 70 : 72);
     lv_obj_set_hidden(qr_box_, l != Layout::Qr);
 }
 
@@ -132,7 +203,7 @@ void Readout::show_glyph(int which, uint32_t color, lv_opa_t opa) {
     if (which == 3) { bar(pause_a_); bar(pause_b_); }
 }
 
-void Readout::update(const FaceModel& m, bool show_clock) {
+void Readout::update(const FaceModel& m, bool show_clock, float room_r) {
     const PrinterSnapshot& s = m.snap;
     const uint32_t text = m.palette.text;
     char big[16] = "", top[48] = "", sub1[64] = "", sub2[64] = "";
@@ -237,17 +308,26 @@ void Readout::update(const FaceModel& m, bool show_clock) {
         }
     }
     const bool centered = m.state == FaceState::Offline;
-    set_layout(qr ? Layout::Qr : centered ? Layout::Centered : Layout::Normal);
+    set_layout(qr ? Layout::Qr : centered ? Layout::Centered : glyph ? Layout::Glyph : Layout::Normal);
 
-    ui::set_text(top_, top);
-    ui::set_text(big_, big);
-    ui::set_text(sub1_, sub1);
-    ui::set_text(sub2_, sub2);
-    set_text_color(top_, text, 200);
-    set_text_color(big_, text, m.state == FaceState::Idle ? 220 : LV_OPA_COVER);
-    set_text_color(sub1_, text, glyph ? LV_OPA_COVER : 200);
-    set_text_color(sub2_, text, 150);
-    ui::set_text_font(sub1_, glyph || layout_ == Layout::Centered ? &font_bold_18 : &font_bold_14);
+    top_.set_text(top);
+    big_.set_text(big);
+    sub1_.set_text(sub1);
+    sub2_.set_text(sub2);
+    top_.set_color(text, 200);
+    big_.set_color(text, m.state == FaceState::Idle ? 220 : LV_OPA_COVER);
+    sub1_.set_color(text, glyph ? LV_OPA_COVER : 200);
+    sub2_.set_color(text, 150);
+
+    // The big number steps down a size when it would reach the edge of the room.
+    const int big_room = px::chord_width(room_r, big_.y() - 84 * kDigitHalfHeight, big_.y() + 84 * kDigitHalfHeight, 1);
+    big_.set_font(text_width(big, &font_big_84) > big_room ? &font_big_64 : &font_big_84);
+    // The lead small line is larger in the glyph and centered layouts, unless that does not fit.
+    const lv_font_t* sub1_font = glyph || layout_ == Layout::Centered ? &font_bold_18 : &font_bold_14;
+    if (sub1_font == &font_bold_18 && text_width(sub1, sub1_font) > room_width(room_r, sub1_.y(), sub1_font))
+        sub1_font = &font_bold_14;
+    sub1_.set_font(sub1_font);
+    for (ReadoutLine* l : {&top_, &sub1_, &sub2_}) l->set_width(room_width(room_r, l->y(), l->font()));
     show_glyph(glyph, text, glyph_opa);
 }
 

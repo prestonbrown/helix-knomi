@@ -31,6 +31,10 @@ struct Target {
     void span(int y, int x1, int x2, uint32_t rgb, int alpha);
 };
 
+// Width of a circle of radius `r` across the rows y0..y1 (relative to its center), where
+// it is narrowest, less `margin` on each side; 0 when the rows leave the circle.
+int chord_width(float r, float y0, float y1, float margin);
+
 uint16_t to565(uint32_t rgb);
 uint32_t from565(uint16_t c);
 

@@ -6,7 +6,8 @@
 //   knomi-sim                                   # SDL window, looping tour
 //   knomi-sim --headless --out DIR --seconds 40 # tour frames at 30 fps
 //   knomi-sim --headless --out DIR --still printing --progress 0.47
-//   (stills: printing heating attention done error idle offline preheat hot meshing soaking busy)
+//   (stills: printing heating attention done error idle offline preheat hot meshing soaking busy;
+//    done shows the machine a print first, so it reaches Done)
 //   --face comet|slosh picks the face (comet by default)
 //   --saver NAME picks the Idle screensaver: rotate (default), fireflies, starfield, analog, orbits
 //   --rotate-every S  seconds per screensaver in rotate mode (600 by default)
@@ -177,6 +178,13 @@ int main(int argc, char** argv) {
     if (still_name && !sim::still(still_name, progress, &frozen, &frozen_done_age)) {
         std::fprintf(stderr, "unknown state '%s'\n", still_name);
         return 2;
+    }
+
+    if (still_name && frozen.job == JobState::Complete) {
+        // Done follows a print: show the machine the print first.
+        PrinterSnapshot printing = frozen;
+        printing.job = JobState::Printing;
+        machine.update(printing, 0.0f);
     }
 
     const float dt = 1.0f / fps;

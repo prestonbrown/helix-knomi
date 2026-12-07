@@ -119,3 +119,11 @@ TEST("blending at half alpha lands halfway") {
     t.span(1, 0, 0, 0xFFFFFF, 255);
     CHECK(t.get(0, 1) == 0xFFFF);
 }
+
+TEST("chord_width is the circle across the rows furthest from center") {
+    CHECK(chord_width(100.0f, 0.0f, 0.0f, 0.0f) == 200);
+    CHECK(chord_width(100.0f, -10.0f, 60.0f, 0.0f) == 160);   // the row at 60 is the narrow one
+    CHECK(chord_width(100.0f, -60.0f, -40.0f, 5.0f) == 150);  // margin off each side
+    CHECK(chord_width(100.0f, 90.0f, 110.0f, 0.0f) == 0);     // rows leaving the circle
+    CHECK(chord_width(10.0f, 0.0f, 0.0f, 20.0f) == 0);        // margins wider than the circle
+}

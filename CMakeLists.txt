@@ -58,6 +58,7 @@ add_library(knomi_ui STATIC
     src/faces/comet_ring.cpp
     src/faces/slosh.cpp
     src/fonts/font_big_84.c
+    src/fonts/font_big_64.c
     src/fonts/font_bold_18.c
     src/fonts/font_bold_14.c)
 target_link_libraries(knomi_ui PUBLIC knomi_core lvgl)

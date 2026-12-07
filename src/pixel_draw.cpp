@@ -475,4 +475,11 @@ void line(Target& t, float x0, float y0, float x1, float y1, float width, uint32
     }
 }
 
+int chord_width(float r, float y0, float y1, float margin) {
+    const float y = std::max(std::fabs(y0), std::fabs(y1));
+    if (y >= r) return 0;
+    const float w = 2.0f * std::sqrt(r * r - y * y) - 2.0f * margin;
+    return w > 0.0f ? static_cast<int>(w) : 0;
+}
+
 }  // namespace knomi::px

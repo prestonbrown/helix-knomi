@@ -134,7 +134,9 @@ public:
         }
         invalidate_change(rim_, rim_look_, rim);
         rim_look_ = rim;
-        readout_.update(m, saver_->shows_clock());
+        // Inside the ring while it shows; the whole screen less the rim otherwise.
+        const float room = target_fill(m) >= 0.0f ? kRingRadius - kRingWidth / 2.0f : 114.0f;
+        readout_.update(m, saver_->shows_clock(), room);
     }
 
 private:
