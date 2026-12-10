@@ -264,14 +264,37 @@ state widgets, and ticks it every frame. A saver shows itself only in Idle.
 | starfield | Stars stream out of the center and streak to the rim | digital |
 | analog | Tick-mark dial, hour and minute hands, continuously sweeping second hand | hidden |
 | orbits | Three faint rings with small bodies and short trails circling at different speeds | digital |
+| eyes | Two flat eyes with pupils and brows that blink, look around and change mood | small, its own |
 
-"rotate" builds all four and cross-fades (1.2 s) to the next after 10 minutes of Idle time.
+"rotate" builds all five and cross-fades (1.2 s) to the next after 10 minutes of Idle time.
 Savers draw with a few small moving objects or one draw callback, with no full-screen
 effects, to stay light on the SPI panel. `FaceModel::clock_s` carries local seconds since
 midnight for the analog dial.
 
 Simulator: `knomi-sim --headless --still idle --frames --seconds 20 --saver analog --out DIR`
 (`--rotate-every S` shortens the rotation).
+
+### Eyes
+
+A KNOMI-style character, drawn flat in the theme's primary color. Three parts, all portable:
+
+- `src/eyes.h` **Director** picks the mood from the face state, the job, the bed, the clock and
+  the accelerometer (`FaceModel::accel_x/y`). Event moods outrank background ones:
+  pleased (hearts first) for 3 minutes of Idle after Done, glum for 5 after a cancel or error
+  seen happen, then cooling (bed from 32 °C until it drops under 30; Done hands over under 40),
+  then asleep (23:00 to 06:00), then neutral. A minute Offline (the printer switched off)
+  forgets the cancel, error or finished print; a firmware restart is quicker than that.
+  A jolt over 0.2 g startles it from any of them; 1.2 s of shaking makes it dizzy. Side-eye
+  and peek beats come every 20 to 40 s on the neutral or cooling background.
+- **Animator** turns a mood into a frame: a mood is a pose of lids, brows and pupils that the
+  eyes ease into, plus random blinks and darting, held gazes. Every look draws every pose.
+- `src/eyes_draw.h` rasterizes a frame with signed distances (anti-aliased, no LVGL), and
+  `advance()` names the parts that moved, so the saver invalidates only those. The frame the
+  saver keeps is the one on screen; motion too small to redraw waits until it adds up.
+
+The look (`eyes_look`: nozzle, layers, classic, pixel, any) changes live. The saver draws its
+own small clock under the eyes and keeps the readout's printer name; Peek hides the name
+(`IdleReadout::Nothing`) for a large clock above the rising eyes.
 
 ## Order of work (riskiest first)
 

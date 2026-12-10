@@ -23,11 +23,36 @@ TEST("defaults are valid and round-trip through JSON unchanged") {
     s.colors = "dracula";
     s.brightness = 40;
     s.saver = "starfield";
+    s.eyes_look = "pixel";
     s.done_hold_min = 30;
     s.tz = "EST5EDT,M3.2.0,M11.1.0";
     Settings out;
     CHECK(apply_json(out, to_json(s).c_str(), &err));
     CHECK(out == s);
+}
+
+TEST("eyes_look takes the four looks, any, or another name a newer version may add") {
+    Settings s;
+    CHECK(s.eyes_look == "nozzle");
+    std::string err;
+    CHECK(apply_json(s, "{\"eyes_look\":\"any\"}", &err));
+    CHECK(s.eyes_look == "any");
+    for (const char* look : {"nozzle", "layers", "classic", "pixel"}) {
+        CHECK(apply_json(s, (std::string("{\"eyes_look\":\"") + look + "\"}").c_str(), &err));
+        CHECK(s.eyes_look == look);
+    }
+    CHECK(!apply_json(s, "{\"eyes_look\":\"No Way\"}", &err));
+    CHECK(err.find("eyes_look") != std::string::npos);
+    CHECK(s.eyes_look == "pixel");
+    CHECK(!apply_json(s, "{\"eyes_look\":3}", &err));
+}
+
+TEST("a look this version does not know (stored by a newer one) keeps the other settings") {
+    Settings s;
+    s.mr_host = "voron.local";
+    s.eyes_look = "sparkle";
+    CHECK(validate(s).empty());
+    CHECK(s.mr_host == "voron.local");
 }
 
 TEST("absent keys keep their value and unknown keys are ignored") {

@@ -13,7 +13,7 @@ namespace knomi::hw {
 
 struct AccelReading {
     float raw_g[3] = {};        // sensor X, Y, Z in g, gravity included
-    float horizontal_g = 0.0f;  // mapped and filtered, what Face::accel's ax takes
+    float horizontal_g = 0.0f;  // mapped and filtered, what FaceModel::accel_x holds
     float vertical_g = 0.0f;    // mapped and filtered, ay
     int64_t t_us = 0;           // esp_timer time of the sample
     uint32_t seq = 0;           // increments per sample

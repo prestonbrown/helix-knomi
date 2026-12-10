@@ -39,6 +39,7 @@ Settings settings_load() {
         get_str(h, "colors", &s.colors);
         nvs_get_u8(h, "bright", &s.brightness);
         get_str(h, "saver", &s.saver);
+        get_str(h, "eyes_look", &s.eyes_look);
         nvs_get_u16(h, "done_hold", &s.done_hold_min);
         get_str(h, "tz", &s.tz);
         get_str(h, "channel", &s.channel);
@@ -66,6 +67,7 @@ bool settings_save(const Settings& in) {
                     nvs_set_str(h, "colors", s.colors.c_str()) == ESP_OK &&
                     nvs_set_u8(h, "bright", s.brightness) == ESP_OK &&
                     nvs_set_str(h, "saver", s.saver.c_str()) == ESP_OK &&
+                    nvs_set_str(h, "eyes_look", s.eyes_look.c_str()) == ESP_OK &&
                     nvs_set_u16(h, "done_hold", s.done_hold_min) == ESP_OK &&
                     nvs_set_str(h, "tz", s.tz.c_str()) == ESP_OK &&
                     nvs_set_str(h, "channel", s.channel.c_str()) == ESP_OK && nvs_commit(h) == ESP_OK;

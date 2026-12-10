@@ -128,6 +128,7 @@ public:
     std::string printer_host() override { return applied_->mr_host; }
     std::string face() override { return applied_->face; }
     std::string saver() override { return applied_->saver; }
+    std::string eyes_look() override { return applied_->eyes_look; }
     int brightness() override { return applied_->brightness; }
 
     std::vector<MenuPrinter> printers(bool* scanning) override {
@@ -160,6 +161,10 @@ public:
         if (Screensaver* saver = face_->screensaver()) saver->select(n);
         remember_saver(n);
     }
+    void set_eyes_look(const std::string& look) override {
+        if (Screensaver* saver = face_->screensaver()) saver->set_eyes_look(look);
+        if (save_setting([&](Settings& s) { s.eyes_look = look; })) applied_->eyes_look = look;
+    }
     void set_brightness(int pct) override {
         hw::display_set_brightness(pct);
         if (save_setting([&](Settings& s) { s.brightness = pct; })) applied_->brightness = pct;
@@ -177,14 +182,6 @@ private:
     Face* face_;
     int64_t* restart_at_us_;
 };
-
-const char* saver_title(const std::string& name) {
-    if (name == "fireflies") return "Fireflies";
-    if (name == "starfield") return "Starfield";
-    if (name == "analog") return "Analog clock";
-    if (name == "orbits") return "Orbits";
-    return "Rotating all";
-}
 
 void apply_tz(const std::string& tz) {
     setenv("TZ", tz.c_str(), 1);
@@ -321,7 +318,10 @@ void ui_main(void* arg) {
     ESP_LOGI(kTag, "accelerometer %s", accel ? "running" : "absent");
 
     auto face = applied.face == "slosh" ? make_slosh_face() : make_comet_face();
-    face->set_screensaver(applied.saver);
+    SaverConfig saver_cfg;
+    saver_cfg.name = applied.saver;
+    saver_cfg.eyes_look = applied.eyes_look;
+    face->set_screensaver(saver_cfg);
     face->build(lv_screen_active());
     hw::draw_profile_attach(lv_screen_active());
 
@@ -401,6 +401,10 @@ void ui_main(void* arg) {
                 if (Screensaver* saver = face->screensaver()) saver->select(cur.saver);
                 applied.saver = cur.saver;
             }
+            if (cur.eyes_look != applied.eyes_look) {
+                if (Screensaver* saver = face->screensaver()) saver->set_eyes_look(cur.eyes_look);
+                applied.eyes_look = cur.eyes_look;
+            }
             applied.colors = cur.colors;
             if (applied.mr_host.empty()) latest.host = setup_hint();
             // A code to scan whenever setup is the next step: the setup network while it is up,
@@ -449,7 +453,10 @@ void ui_main(void* arg) {
         const hw::FrameTotals frames_before = hw::display_totals();
 
         hw::AccelReading a;
-        if (accel && hw::lis2dw12_latest(&a)) face->accel(a.horizontal_g, a.vertical_g);
+        if (accel && hw::lis2dw12_latest(&a)) {
+            m.accel_x = a.horizontal_g;
+            m.accel_y = a.vertical_g;
+        }
         face->tick(m, dt);
 
         TouchFrame tf;

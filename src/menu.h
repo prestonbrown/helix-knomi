@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The on-screen settings menu for boards with touch: printer, face, screensaver and
-// brightness, as pages of large rows to tap. WiFi and everything with typing stay on the
+// The on-screen settings menu for boards with touch: printer, face, screensaver (and the
+// Eyes saver's look) and brightness, as pages of large rows to tap. WiFi and everything with typing stay on the
 // phone. The menu reads and changes settings only through MenuHost, so the simulator can
 // drive it with a fake.
 #pragma once
@@ -28,6 +28,7 @@ public:
     virtual std::string printer_host() = 0;  // the configured printer, empty for none
     virtual std::string face() = 0;
     virtual std::string saver() = 0;
+    virtual std::string eyes_look() = 0;  // the Eyes saver's look, or "any"
     virtual int brightness() = 0;
     // What discovery has found so far; *scanning says whether it is still looking.
     virtual std::vector<MenuPrinter> printers(bool* scanning) = 0;
@@ -37,12 +38,13 @@ public:
     virtual bool set_printer(const MenuPrinter& p) = 0;
     virtual bool set_face(const std::string& face) = 0;
     virtual void set_saver(const std::string& saver) = 0;
+    virtual void set_eyes_look(const std::string& look) = 0;
     virtual void set_brightness(int percent) = 0;
 };
 
 class Menu {
 public:
-    enum class Page { Main, Printer, Face, Saver, Brightness, Restarting, SaveFailed };
+    enum class Page { Main, Printer, Face, Saver, EyesLook, Brightness, Restarting, SaveFailed };
 
     // Builds hidden on `parent` (normally lv_layer_top()).
     void build(lv_obj_t* parent);

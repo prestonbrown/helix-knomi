@@ -3,6 +3,7 @@
 
 #include <cstdint>
 
+#include "eyes.h"
 #include "screensaver.h"
 
 LV_FONT_DECLARE(font_bold_18);
@@ -15,12 +16,10 @@ namespace {
 constexpr int kRowW = 180;
 constexpr int kRowH = 38;
 
-const char* saver_label(const char* name) {
-    if (!std::string(name).compare("fireflies")) return "Fireflies";
-    if (!std::string(name).compare("starfield")) return "Starfield";
-    if (!std::string(name).compare("analog")) return "Analog clock";
-    if (!std::string(name).compare("orbits")) return "Orbits";
-    return name;
+std::string capitalized(const char* name) {
+    std::string s = name;
+    if (!s.empty() && s[0] >= 'a' && s[0] <= 'z') s[0] = static_cast<char>(s[0] - 'a' + 'A');
+    return s;
 }
 
 }  // namespace
@@ -163,12 +162,28 @@ void Menu::show(Page page) {
                                 show(Page::Saver);
                             }});
             for (const char* n : kSaverNames)
-                rows.push_back({saver_label(n), cur == n, [this, h, n] {
+                rows.push_back({saver_title(n), cur == n, [this, h, n] {
                                     h->set_saver(n);
                                     show(Page::Saver);
                                 }});
+            if (cur == "eyes" || cur == "rotate") rows.push_back({"Eyes look", false, [this] { show(Page::EyesLook); }});
             rows.push_back({"Back", false, back});
             set_rows("Screensaver", std::move(rows));
+            break;
+        }
+        case Page::EyesLook: {
+            const std::string cur = h->eyes_look();
+            std::vector<Row> rows;
+            auto add = [&](const char* look, std::string label) {
+                rows.push_back({std::move(label), cur == look, [this, h, look] {
+                                    h->set_eyes_look(look);
+                                    show(Page::EyesLook);
+                                }});
+            };
+            for (const char* look : eyes::kLookNames) add(look, capitalized(look));
+            add(eyes::kAnyLook, "Any");
+            rows.push_back({"Back", false, [this] { show(Page::Saver); }});
+            set_rows("Eyes look", std::move(rows));
             break;
         }
         case Page::Brightness: {

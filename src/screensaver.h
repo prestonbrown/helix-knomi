@@ -20,8 +20,9 @@ public:
     virtual void build(lv_obj_t* parent);
     // Hides the saver outside Idle, animates it inside.
     virtual void tick(const FaceModel& m, float dt);
-    // False when the saver draws its own clock and the readout's digits would be a duplicate.
-    virtual bool shows_clock() const { return true; }
+    // NameOnly when the saver draws its own clock and the readout's digits would be a
+    // duplicate; Nothing when the saver needs the whole screen for a moment.
+    virtual IdleReadout idle_readout() const { return IdleReadout::ClockAndName; }
 
     // Crossfades to the next (dir > 0) or previous saver in kSaverNames order. False for a
     // saver that has no others to move to.
@@ -33,6 +34,8 @@ public:
     virtual void set_auto_rotate(bool /*on*/) {}
     // The kSaverNames entry being shown (or faded to), or null for a single saver.
     virtual const char* current_name() const { return nullptr; }
+    // The Eyes saver's look, live (the eyes_look setting); other savers ignore it.
+    virtual void set_eyes_look(const std::string& /*setting*/) {}
 
     // A saver that is not active stays hidden and is not ticked (used by "rotate").
     void set_active(bool on) { active_ = on; }
@@ -47,23 +50,24 @@ private:
     bool active_ = true;
 };
 
-constexpr float kRotateIntervalS = 600.0f;  // ten minutes
 constexpr float kCrossfadeS = 1.2f;
 
 // The single savers, in rotation order.
-constexpr const char* kSaverNames[] = {"fireflies", "starfield", "analog", "orbits"};
+constexpr const char* kSaverNames[] = {"fireflies", "starfield", "analog", "orbits", "eyes"};
 constexpr int kSaverCount = sizeof kSaverNames / sizeof kSaverNames[0];
 
-// "rotate" or one of kSaverNames. Anything else falls back to "rotate". Either way the
-// result owns every saver, so step() can move between them: a single name starts there with
-// auto-rotate off. `rotate_interval_s` only matters while auto-rotate is on.
-std::unique_ptr<Screensaver> make_screensaver(const std::string& name,
-                                              float rotate_interval_s = kRotateIntervalS);
+// cfg.name is "rotate" or one of kSaverNames; anything else falls back to "rotate". Either
+// way the result owns every saver, so step() can move between them: a single name starts
+// there with auto-rotate off.
+std::unique_ptr<Screensaver> make_screensaver(const SaverConfig& cfg);
 bool is_screensaver_name(const std::string& name);  // "rotate" or a single saver
+// The saver's name for people: "Analog clock" for "analog", "Rotating all" for "rotate".
+const char* saver_title(const std::string& name);
 
 std::unique_ptr<Screensaver> make_fireflies_saver();
 std::unique_ptr<Screensaver> make_starfield_saver();
 std::unique_ptr<Screensaver> make_analog_saver();
 std::unique_ptr<Screensaver> make_orbits_saver();
+std::unique_ptr<Screensaver> make_eyes_saver(const SaverConfig& cfg);
 
 }  // namespace knomi

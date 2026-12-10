@@ -9,12 +9,14 @@
 //   (stills: printing heating attention done error idle offline preheat hot meshing soaking busy;
 //    done shows the machine a print first, so it reaches Done)
 //   --face comet|slosh picks the face (comet by default)
-//   --saver NAME picks the Idle screensaver: rotate (default), fireflies, starfield, analog, orbits
+//   --saver NAME picks the Idle screensaver: rotate (default), fireflies, starfield, analog, orbits, eyes
+//   --eyes-look L     the Eyes saver's look: nozzle (default), layers, classic, pixel, any
+//   --eyes-mood M     hold one Eyes mood: neutral sideeye pleased hearts glum asleep dizzy startled cooling peek
 //   --rotate-every S  seconds per screensaver in rotate mode (600 by default)
 //   --frames          with --still, write every frame instead of the last one
 //   --setup MODE      the setup QR code on the Offline screen: ap (join the setup network),
 //                     phone (a phone has joined: open the setup page) or sta (settings page)
-//   --menu PAGE       open the on-screen menu: main, printer, face, saver or brightness
+//   --menu PAGE       open the on-screen menu: main, printer, face, saver, eyes or brightness
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -30,6 +32,7 @@
 #include "face_state.h"
 #include "lvgl.h"
 #include "scenario.h"
+#include "eyes.h"
 #include "screensaver.h"
 
 using namespace knomi;
@@ -105,6 +108,7 @@ public:
     std::string printer_host() override { return "192.168.1.112"; }
     std::string face() override { return "comet"; }
     std::string saver() override { return "rotate"; }
+    std::string eyes_look() override { return "nozzle"; }
     int brightness() override { return 100; }
     std::vector<MenuPrinter> printers(bool* scanning) override {
         *scanning = false;
@@ -115,6 +119,7 @@ public:
     bool set_printer(const MenuPrinter&) override { return true; }
     bool set_face(const std::string&) override { return true; }
     void set_saver(const std::string&) override {}
+    void set_eyes_look(const std::string&) override {}
     void set_brightness(int) override {}
 };
 
@@ -155,8 +160,21 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "unknown screensaver '%s'\n", saver_name);
         return 2;
     }
-    const float rotate_every = std::strtof(arg(argc, argv, "--rotate-every", "600"), nullptr);
-    face->set_screensaver(saver_name, rotate_every);
+    SaverConfig saver_cfg;
+    saver_cfg.name = saver_name;
+    saver_cfg.rotate_interval_s = std::strtof(arg(argc, argv, "--rotate-every", "600"), nullptr);
+    saver_cfg.eyes_look = arg(argc, argv, "--eyes-look", "nozzle");
+    saver_cfg.eyes_mood = arg(argc, argv, "--eyes-mood", "");
+    if (!eyes::is_look_setting(saver_cfg.eyes_look)) {
+        std::fprintf(stderr, "unknown eyes look '%s'\n", saver_cfg.eyes_look.c_str());
+        return 2;
+    }
+    eyes::Mood mood;
+    if (!saver_cfg.eyes_mood.empty() && !eyes::parse_mood(saver_cfg.eyes_mood, &mood)) {
+        std::fprintf(stderr, "unknown eyes mood '%s'\n", saver_cfg.eyes_mood.c_str());
+        return 2;
+    }
+    face->set_screensaver(saver_cfg);
     face->build(lv_screen_active());
     Menu menu;
     SimMenuHost menu_host;
@@ -164,7 +182,7 @@ int main(int argc, char** argv) {
     if (menu_page) {
         const std::string p = menu_page;
         menu.open(&menu_host, p == "printer" ? Menu::Page::Printer : p == "face" ? Menu::Page::Face
-                              : p == "saver" ? Menu::Page::Saver : p == "brightness" ? Menu::Page::Brightness
+                              : p == "saver" ? Menu::Page::Saver : p == "eyes" ? Menu::Page::EyesLook : p == "brightness" ? Menu::Page::Brightness
                                              : Menu::Page::Main);
     }
     add_round_mask();
@@ -202,7 +220,7 @@ int main(int argc, char** argv) {
         if (setup_mode && !std::strcmp(setup_mode, "ap")) m.setup = setup_guide("helix-knomi-d0dc", "");
         if (setup_mode && !std::strcmp(setup_mode, "sta")) m.setup = setup_guide("", "192.168.1.50");
         if (setup_mode && !std::strcmp(setup_mode, "phone")) m.setup = setup_guide("helix-knomi-d0dc", "", true);
-        face->accel(sim::toolhead_ax(t), 0.0f);
+        m.accel_x = sim::toolhead_ax(t);
         face->tick(m, dt);
         menu.tick(dt, true);
 

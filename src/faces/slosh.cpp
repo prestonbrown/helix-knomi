@@ -39,7 +39,7 @@ public:
         lv_obj_remove_style_all(tint_);
         lv_obj_set_size(tint_, kSize, kSize);
 
-        saver_ = make_screensaver(saver_name_, saver_rotate_s_);
+        saver_ = make_screensaver(saver_cfg_);
         saver_->build(screen);
         fireworks_.build(screen);
 
@@ -53,8 +53,6 @@ public:
     }
 
     Screensaver* screensaver() override { return saver_.get(); }
-
-    void accel(float ax, float /*ay*/) override { ax_ = ax; }
 
     void tick(const FaceModel& m, float dt) override {
         model_ = m;
@@ -94,7 +92,7 @@ public:
 
         fireworks_.tick(m, dt);
         saver_->tick(m, dt);
-        readout_.update(m, saver_->shows_clock(), 114.0f);  // inside the rim
+        readout_.update(m, saver_->idle_readout(), 114.0f);  // inside the rim
     }
 
 private:
@@ -121,7 +119,7 @@ private:
     // A damped wave over kCols columns. The accelerometer sets how far the surface wants
     // to tilt; neighbor coupling turns sudden reversals into traveling waves.
     void step_water(float dt) {
-        tilt_ += (-ax_ * 22.0f - tilt_) * std::fmin(1.0f, dt * 6.0f);
+        tilt_ += (-model_.accel_x * 22.0f - tilt_) * std::fmin(1.0f, dt * 6.0f);
         const int substeps = 4;
         const float h = dt / substeps;
         for (int k = 0; k < substeps; k++) {
@@ -226,7 +224,7 @@ private:
     int last_top_row_ = 0;
     FaceState last_state_ = FaceState::Offline;
     float vel_[kCols] = {};
-    float tilt_ = 0.0f, ax_ = 0.0f, level_ = 0.0f;
+    float tilt_ = 0.0f, level_ = 0.0f;
 };
 
 }  // namespace

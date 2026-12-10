@@ -32,12 +32,13 @@ namespace {
 // interval. step() fades to a neighbor at once.
 class RotatingSaver final : public Screensaver {
 public:
-    RotatingSaver(float interval_s, size_t start, bool auto_rotate)
-        : interval_s_(interval_s), current_(start), auto_(auto_rotate) {
+    RotatingSaver(const SaverConfig& cfg, size_t start, bool auto_rotate)
+        : interval_s_(cfg.rotate_interval_s), current_(start), auto_(auto_rotate) {
         savers_.push_back(make_fireflies_saver());
         savers_.push_back(make_starfield_saver());
         savers_.push_back(make_analog_saver());
         savers_.push_back(make_orbits_saver());
+        savers_.push_back(make_eyes_saver(cfg));
     }
 
     void build(lv_obj_t* parent) override {
@@ -53,8 +54,8 @@ public:
         for (auto& s : savers_) s->tick(m, dt);
     }
 
-    bool shows_clock() const override {
-        return savers_[fading_ ? next_ : current_]->shows_clock();
+    IdleReadout idle_readout() const override {
+        return savers_[fading_ ? next_ : current_]->idle_readout();
     }
 
     bool step(int dir) override {
@@ -85,6 +86,10 @@ public:
     }
 
     const char* current_name() const override { return kSaverNames[fading_ ? next_ : current_]; }
+
+    void set_eyes_look(const std::string& setting) override {
+        for (auto& s : savers_) s->set_eyes_look(setting);
+    }
 
 protected:
     void on_build(lv_obj_t*) override {}
@@ -132,16 +137,25 @@ private:
 
 }  // namespace
 
+const char* saver_title(const std::string& name) {
+    if (name == "fireflies") return "Fireflies";
+    if (name == "starfield") return "Starfield";
+    if (name == "analog") return "Analog clock";
+    if (name == "orbits") return "Orbits";
+    if (name == "eyes") return "Eyes";
+    return "Rotating all";
+}
+
 bool is_screensaver_name(const std::string& name) {
     if (name == "rotate") return true;
     for (const char* n : kSaverNames) if (name == n) return true;
     return false;
 }
 
-std::unique_ptr<Screensaver> make_screensaver(const std::string& name, float rotate_interval_s) {
+std::unique_ptr<Screensaver> make_screensaver(const SaverConfig& cfg) {
     for (int i = 0; i < kSaverCount; i++)
-        if (name == kSaverNames[i]) return std::make_unique<RotatingSaver>(rotate_interval_s, i, false);
-    return std::make_unique<RotatingSaver>(rotate_interval_s, 0, true);
+        if (cfg.name == kSaverNames[i]) return std::make_unique<RotatingSaver>(cfg, i, false);
+    return std::make_unique<RotatingSaver>(cfg, 0, true);
 }
 
 }  // namespace knomi

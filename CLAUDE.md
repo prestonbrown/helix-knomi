@@ -17,7 +17,8 @@ make -C build knomi-tests knomi-sim
 python3 tests/test_posix_tz.py           # the settings page's time zone code vs tzdata (needs node)
 ./build/knomi-sim --headless --out DIR --still printing --progress 0.47   # one PPM frame
 #   --still: printing heating attention done error idle offline preheat hot meshing soaking busy
-#   --face comet|slosh  --saver NAME  --setup ap|sta (QR screens)  --menu main|printer|face|saver|brightness
+#   --face comet|slosh  --saver NAME  --setup ap|sta (QR screens)  --menu main|printer|face|saver|eyes|brightness
+#   --saver eyes --eyes-look nozzle|layers|classic|pixel --eyes-mood MOOD (holds one mood; see src/eyes.h)
 
 # Firmware (ESP-IDF 5.5.5 in the official container); both boards share firmware/sdkconfig
 docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/work -w /work/firmware espressif/idf:v5.5.5 \

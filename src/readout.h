@@ -38,9 +38,9 @@ class Readout {
 public:
     // `halo` puts a dark outline behind the text, for a face that draws behind it.
     void build(lv_obj_t* parent, bool halo = false);
-    // `show_clock` false leaves the Idle clock digits off, for a screensaver that draws its own.
+    // `idle` says what shows over the Idle screensaver.
     // `room_r` is the radius of the clear circle the text must stay inside, from the center.
-    void update(const FaceModel& m, bool show_clock, float room_r);
+    void update(const FaceModel& m, IdleReadout idle, float room_r);
 
 private:
     void show_glyph(int which, uint32_t color, lv_opa_t opa);  // 0 none, 1 check, 2 cross, 3 pause

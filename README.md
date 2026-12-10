@@ -49,7 +49,11 @@ The thin outer ring shows the color of the loaded filament (red in these capture
   outside a print shows **Busy**.
 - **Error:** a red cross and Klipper's shutdown message.
 - **Offline:** shown when Moonraker can't be reached or Klipper is still starting up.
-- **Idle:** a clock over one of four screensavers (starfield, fireflies, orbits, analog), which take turns by default.
+- **Idle:** a clock over one of five screensavers (starfield, fireflies, orbits, analog, eyes), which take turns by default.
+- **Eyes:** a pair of eyes that blink, look around and react to the printer. They're pleased after a print finishes,
+  glum after a cancel or error, sleepy late at night and sweating while the bed cools. On a KNOMI 2 a bump of the
+  toolhead startles them and a shake makes them dizzy. Four looks: nozzle, layers, classic and pixel, or a different
+  one each time.
 - **After a print:** the Done screen stays up for at least 10 minutes (you can change this) and until the bed has cooled below 40 °C. Then the clock comes back.
 
 <img src="docs/img/knomi-idle-clock.png" width="240" alt="Idle clock over a screensaver">
@@ -166,7 +170,8 @@ restore the backup you made over USB (see above).
 | Face | `comet` or `slosh` |
 | Colors | `helixscreen` uses HelixScreen's theme when it has published one; anything else uses the built-in palette |
 | Brightness | Backlight, 0 to 100% (25/50/75/100% from the on-screen menu) |
-| Screensaver | `rotate`, or one of `starfield`, `fireflies`, `orbits`, `analog` |
+| Screensaver | `rotate`, or one of `starfield`, `fireflies`, `orbits`, `analog`, `eyes` |
+| Eyes look | `nozzle`, `layers`, `classic`, `pixel`, or `any` for a different one each time |
 | Done hold | Minimum minutes the finished-print screen stays up |
 | Time zone | POSIX TZ string for the clock, for example `EST5EDT,M3.2.0,M11.1.0` or `CET-1CEST,M3.5.0,M10.5.0/3` |
 | Update channel | `stable` or `beta` |
@@ -226,7 +231,7 @@ The `/log` page, linked from the status page, follows the log as the unit runs:
 <img src="docs/img/log-page.png" width="600" alt="The log page">
 
 Settings live in NVS namespace `knomi`: `mr_host`, `mr_port`, `face`, `colors`, `bright`,
-`saver`, `done_hold`, `tz`, `channel`. Setting `mr_host` to `demo` runs a looping tour of
+`saver`, `eyes_look`, `done_hold`, `tz`, `channel`. Setting `mr_host` to `demo` runs a looping tour of
 every state instead of connecting to a printer.
 
 ### Boot guard

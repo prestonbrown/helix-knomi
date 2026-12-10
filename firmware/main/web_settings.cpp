@@ -154,8 +154,10 @@ const char kSettingsBody[] = R"HTML(<main class=wrap><div class=grid>
 <label for=bright>Brightness <span class=val><span id=bv></span>%</span></label>
 <input id=bright type=range min=5 max=100 oninput="bv.textContent=this.value"></section>
 <section class=card><h2>Idle and clock</h2><p class=lead>What it shows while the printer rests.</p>
-<label for=saver>Screensaver</label><select id=saver><option value=rotate>Rotate through all<option value=fireflies>Fireflies
-<option value=starfield>Starfield<option value=analog>Analog clock<option value=orbits>Orbits</select>
+<label for=saver>Screensaver</label><select id=saver onchange=eyesrow()><option value=rotate>Rotate through all<option value=fireflies>Fireflies
+<option value=starfield>Starfield<option value=analog>Analog clock<option value=orbits>Orbits<option value=eyes>Eyes</select>
+<div id=eyesr><label for=eyes>Eyes look</label><select id=eyes><option value=nozzle>Nozzle<option value=layers>Layers
+<option value=classic>Classic<option value=pixel>Pixel<option value=any>A different one each time</select></div>
 <label for=hold>Keep the finished-print screen for (minutes)</label><input id=hold type=number min=1 max=720 inputmode=numeric>
 <label for=tz>Time zone</label><input id=tz list=tzl autocapitalize=off autocomplete=off>
 <datalist id=tzl><option>UTC0<option>EST5EDT,M3.2.0,M11.1.0<option>CST6CDT,M3.2.0,M11.1.0
@@ -174,12 +176,14 @@ const char kSettingsBody[] = R"HTML(<main class=wrap><div class=grid>
 <div class=savebar><div class=in><div id=smsg class=msg>Changes apply when you save.</div><button onclick=save()>Save</button></div></div>
 <script>
 function fill(s){host.value=s.mr_host;port.value=s.mr_port;face.value=s.face;colors.value=s.colors=='helixscreen'?'helixscreen':'default';
-bright.value=s.brightness;bv.textContent=s.brightness;saver.value=s.saver;hold.value=s.done_hold_min;tz.value=s.tz;chan.value=s.channel;
+bright.value=s.brightness;bv.textContent=s.brightness;saver.value=s.saver;eyes.value=s.eyes_look;eyesrow();hold.value=s.done_hold_min;tz.value=s.tz;chan.value=s.channel;
 window.cur=s;marksel();if(s.tz=='UTC0'&&posixTz()!='UTC0'){tz.value=posixTz();say('tzmsg','From this phone. Press Save to keep it.')}}
+// The Eyes look matters only when the Eyes saver can show.
+function eyesrow(){eyesr.className=saver.value=='eyes'||saver.value=='rotate'?'':'hide'}
 // Sends only what changed here, so a value changed elsewhere since the page loaded (a swipe
 // on the screen, say) is not put back.
 function save(){say('smsg','Saving...');const all={mr_host:host.value,mr_port:+port.value,
-face:face.value,colors:colors.value,brightness:+bright.value,saver:saver.value,
+face:face.value,colors:colors.value,brightness:+bright.value,saver:saver.value,eyes_look:eyes.value,
 done_hold_min:+hold.value,tz:tz.value,channel:chan.value},ch={};
 for(const k in all)if(!window.cur||all[k]!==window.cur[k])ch[k]=all[k];
 api('/api/settings',ch).then(s=>{if(s.error)say('smsg',s.error,1);else{fill(s);say('smsg','Saved.')}})

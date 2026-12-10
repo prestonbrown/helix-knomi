@@ -101,7 +101,7 @@ public:
         lv_obj_set_size(tint_, kSize, kSize);
         lv_obj_set_style_bg_opa(tint_, LV_OPA_TRANSP, 0);
 
-        saver_ = make_screensaver(saver_name_, saver_rotate_s_);
+        saver_ = make_screensaver(saver_cfg_);
         saver_->build(screen);
         ring_ = make_canvas_obj(screen, draw_ring_cb, this);
         sparks_layer_.build(screen);
@@ -136,7 +136,7 @@ public:
         rim_look_ = rim;
         // Inside the ring while it shows; the whole screen less the rim otherwise.
         const float room = target_fill(m) >= 0.0f ? kRingRadius - kRingWidth / 2.0f : 114.0f;
-        readout_.update(m, saver_->shows_clock(), room);
+        readout_.update(m, saver_->idle_readout(), room);
     }
 
 private:

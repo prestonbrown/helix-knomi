@@ -29,7 +29,7 @@ struct Segment {
 
 class AnalogSaver final : public Screensaver {
 public:
-    bool shows_clock() const override { return false; }
+    IdleReadout idle_readout() const override { return IdleReadout::NameOnly; }
 
 protected:
     void on_build(lv_obj_t* root) override {
